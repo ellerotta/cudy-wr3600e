@@ -243,7 +243,9 @@ provider_apk() { # out
 	provides=$(sed "s/\$/=$KVER-r1/" "$d/usr/share/doc/cudy-kmods/provides" | xargs)
 	find "$d" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 	local as_root=
-	[ "$(id -u)" = 0 ] || as_root="unshare -r"
+	if [ "$(id -u)" != 0 ]; then
+		if unshare -r true 2>/dev/null; then as_root="unshare -r"; else as_root=fakeroot; fi
+	fi
 	$as_root "$APK" mkpkg --xattrs=no \
 		--info "name:cudy-kmods" --info "version:$KVER-r1" --info "arch:noarch" \
 		--info "description:Kernel modules of the WR3600E image (Linux $KVER, in /lib/modules/$KVER), standing in for the kmod packages" \

@@ -63,7 +63,10 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends \
-            bc bison flex libssl-dev libelf-dev zlib1g-dev bzip2 xz-utils zstd cpio kmod patch pkg-config
+            bc bison flex libssl-dev libelf-dev zlib1g-dev bzip2 xz-utils zstd cpio kmod patch pkg-config fakeroot
+          # packages are made as root inside a user namespace; Ubuntu 24.04's
+          # AppArmor forbids those for unprivileged users unless told otherwise
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # downloads (release images and sources, kernel, toolchain, image
       # builder, packages; ~600 MB), the host tools and the unpacked image
       # builder. build.sh pins every download by sha256, so its hash is the
