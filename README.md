@@ -157,7 +157,8 @@ It runs seven steps, each of which you can run on its own:
    port's release source tarball; clone cudywrd at its pinned commit.
 3. `tools`: build the host tools, unpack the toolchain and the image builder.
 4. `kernel`: Linux 6.6.139 with the port's `bcm96764.patch` and
-   `patches/kernel/`, configured from `kernel/config-6.6.139-wr3600e`. The
+   `patches/kernel/`, configured from `kernel/wr3600e_defconfig` (a savedefconfig
+   fragment, so the check does not depend on the build host). The
    layout probe (see "Kernel") runs first; then vmlinux and the in-tree
    modules.
 5. `modules`: the port's Ethernet, LED, reboot and virtual-PCI drivers, the
@@ -321,7 +322,8 @@ checked each change below against it; turning off `SUSPEND` fails it
 
 ### The configuration
 
-`kernel/config-6.6.139-wr3600e` is the port's release config with these
+`kernel/wr3600e_defconfig` is the port's release config, saved as a defconfig
+fragment, with these
 changes:
 
 - `HZ=1000` instead of 100, see the next section;

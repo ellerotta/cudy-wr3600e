@@ -63,7 +63,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends \
-            bc bison flex libssl-dev libelf-dev zlib1g-dev bzip2 xz-utils zstd cpio kmod
+            bc bison flex libssl-dev libelf-dev zlib1g-dev bzip2 xz-utils zstd cpio kmod patch pkg-config
       # downloads (release images and sources, kernel, toolchain, image
       # builder, packages; ~600 MB), the host tools and the unpacked image
       # builder. build.sh pins every download by sha256, so its hash is the

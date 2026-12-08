@@ -34,7 +34,41 @@ jq
 curl
 bind-dig
 coreutils-base64
+# the armsr profile brings it on some hosts and not others; always have it
+partx-utils
 # stands in for the kmod-* packages, see kmod-provides.txt
 cudy-kmods
 # no FAT filesystems here, and no kernel for them anyway
 -kmod-fs-vfat
+# The armsr "generic" profile adds drivers for the virtual and arm64 boards
+# armsr images usually run on. None of them applies here, and as kmods they
+# could not load anyway. (On a host without the image builder's Perl and
+# Python helpers the profile is not even found; say no in both cases, so
+# every build host makes the same image.)
+-kmod-amazon-ena
+-kmod-atlantic
+-kmod-bcmgenet
+-kmod-dwmac-imx
+-kmod-dwmac-rockchip
+-kmod-dwmac-sun8i
+-kmod-e1000e
+-kmod-fsl-dpaa1-net
+-kmod-fsl-dpaa2-net
+-kmod-fsl-enetc-net
+-kmod-fsl-fec
+-kmod-gpio-pca953x
+-kmod-i2c-mux-pca954x
+-kmod-mvneta
+-kmod-mvpp2
+-kmod-octeontx2-net
+-kmod-phy-aquantia
+-kmod-phy-broadcom
+-kmod-phy-marvell
+-kmod-phy-marvell-10g
+-kmod-phy-realtek
+-kmod-phy-smsc
+-kmod-renesas-net-avb
+-kmod-rtc-rx8025
+-kmod-sfp
+-kmod-vmxnet3
+-kmod-wdt-sp805

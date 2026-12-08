@@ -9,7 +9,7 @@
 #                        port's release sources, cudywrd at its pinned commit
 #   ./build.sh tools     host tools, the cross toolchain, the image builder
 #   ./build.sh kernel    Linux $KVER with the port's patches and
-#                        kernel/config-$KVER-wr3600e: layout probe, vmlinux,
+#                        kernel/wr3600e_defconfig: layout probe, vmlinux,
 #                        in-tree modules
 #   ./build.sh modules   the port's drivers and the Wi-Fi shim, out of tree
 #   ./build.sh rootfs    OpenWrt $OWRT from the image builder, plus our
@@ -20,7 +20,8 @@
 # Output: $WORK/out/{bootfs-wr3600e.itb,rootfs-wr3600e.sq,install-on-router.sh,
 # update-from-release.sh,busybox-initramfs,packages.manifest,SHA256SUMS}.
 #
-# Needs: bash, git, curl, make, a host C compiler, bc, bison, flex, libelf
+# Needs: bash, git, curl, make, patch, pkg-config, a host C compiler, bc,
+# bison, flex, libelf
 # and openssl headers, zstd, cpio, modinfo, bun, GNU coreutils/sed/tar
 # (Linux). Nothing runs as root. WORK defaults to ./work.
 set -euo pipefail
@@ -158,11 +159,25 @@ kernel() {
 		cp "$P/bcm96764_min_defconfig" "$K/arch/arm/configs/"
 		touch "$K/.cudy-patched"
 	fi
+	# kernel/wr3600e_defconfig holds only the choices that differ from the
+	# defaults (make savedefconfig). Symbols that describe the build host or
+	# the compiler (CC_VERSION_TEXT, PAHOLE_VERSION, ...) are not in it, so
+	# the check below is the same on every machine.
 	mkdir -p "$KB"
-	cp "$HERE/kernel/config-$KVER-wr3600e" "$KB/.config"
+	cp "$HERE/kernel/wr3600e_defconfig" "$KB/.config"
 	"${KMAKE[@]}" olddefconfig
-	cmp -s "$HERE/kernel/config-$KVER-wr3600e" "$KB/.config" ||
-		die "olddefconfig changed kernel/config-$KVER-wr3600e; refresh it from $KB/.config"
+	"${KMAKE[@]}" savedefconfig
+	if ! cmp -s "$HERE/kernel/wr3600e_defconfig" "$KB/defconfig"; then
+		diff -u "$HERE/kernel/wr3600e_defconfig" "$KB/defconfig" || true
+		die "the kernel config came out different from kernel/wr3600e_defconfig (diff above)"
+	fi
+	local cc
+	cc=$(sed -n 's/^CONFIG_CC_VERSION_TEXT=//p' "$KB/.config")
+	echo "compiler: $cc"
+	case "$cc" in
+	*"toolchains.bootlin.com-2021.11-1) 10.3.0"*) ;;
+	*) die "not the pinned Bootlin toolchain: $cc" ;;
+	esac
 	"${KMAKE[@]}" -j"$JOBS" modules_prepare
 
 	say "layout probe"
