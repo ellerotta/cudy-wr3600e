@@ -85,7 +85,12 @@ fetch() {
 	echo "$SOURCES" | while read -r f sum url; do
 		[ -n "$f" ] || continue
 		if ! echo "$sum  $DL/$f" | sha256sum -c --quiet 2>/dev/null; then
-			curl -fL --retry 3 -o "$DL/$f.part" "$url"
+			# slow mirrors drop http/2 streams halfway; resume the part instead of starting over
+			n=0
+			until curl -fL --http1.1 --retry 5 --retry-all-errors --retry-delay 5 -C - -o "$DL/$f.part" "$url"; do
+				n=$((n + 1)); [ "$n" -lt 4 ] || die "$f: download failed"
+				sleep 10
+			done
 			mv "$DL/$f.part" "$DL/$f"
 			echo "$sum  $DL/$f" | sha256sum -c --quiet || die "$f: checksum mismatch"
 		fi
