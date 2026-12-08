@@ -1,0 +1,217 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:00:57 +0300
+Subject: [PATCH 2/4] trial boot that really falls back to stock
+
+"bcm_bootstate +N" plus ACTIVATE booted the factory slot once and the
+new slot forever after, the opposite of a trial. The TPL boots the
+non-committed slot once when ACTIVATE is set, so leave the factory slot
+committed and only write ACTIVATE.
+
+77_cudy_trial notes the trial boot, cudy-trial-keep commits it.
+install-on-router.sh gets the same slot guards as the host installer:
+exact UBI layout, running == committed, write only the other slot.
+---
+ .../lib/preinit/77_cudy_trial                 | 47 ++++++++++++
+ .../usr/sbin/cudy-trial-keep                  | 14 ++++
+ tools/install/install-on-router.sh            | 74 ++++++++++++++-----
+ 3 files changed, 117 insertions(+), 18 deletions(-)
+ create mode 100755 kernel/rootfs-overlay-release/lib/preinit/77_cudy_trial
+ create mode 100755 kernel/rootfs-overlay-release/usr/sbin/cudy-trial-keep
+
+diff --git a/kernel/rootfs-overlay-release/lib/preinit/77_cudy_trial b/kernel/rootfs-overlay-release/lib/preinit/77_cudy_trial
+new file mode 100755
+index 0000000..c733079
+--- /dev/null
++++ b/kernel/rootfs-overlay-release/lib/preinit/77_cudy_trial
+@@ -0,0 +1,47 @@
++#!/bin/sh
++# Cudy BCM6764 port: recognise a one-time trial boot ("cudy-install.ts
++# --no-commit", "COMMIT=no install-on-router.sh"), so cudy-trial-keep can make
++# it permanent.
++#
++# How a trial works (Broadcom TPL, board_tpl.c get_fit_load_vol_id(); the same
++# code is in the WR3600E loader): the installer leaves the factory slot
++# COMMITTED and writes BCM_BOOT_REASON_ACTIVATE (1) into the boot-state
++# register. On the next software reset the TPL reads the register, writes it
++# back shifted up by 8 bits and, because bit 0 was set, boots the NON-committed
++# slot once. Bit 0 is clear from then on, so the next reset of any kind boots
++# the committed factory slot again. The loader does the revert; this hook
++# writes nothing.
++#
++# The TPL boots the non-committed slot only for a one-time boot, so "running
++# slot != COMMITTED" marks the trial. The boot reason is logged as well:
++# ACTIVATE sits in bits 8..11 after the TPL's shift. It comes from the kernel
++# log ("bcm96764: marker channel up, reset_reason=..."), which the kernel
++# prints after keeping bits 8..23 and before /init overwrites the whole
++# register with 0x20013434 and its stage marks; reading the register here
++# would only show the port's own value.
++
++cudy_trial_log() { echo "cudy66: trial: $*" > /dev/kmsg 2>/dev/null; }
++
++cudy_trial() {
++	local run cur rr why
++
++	case "$(awk '$2=="/" && $3=="squashfs"{print $1}' /proc/mounts; awk '$2=="/rom"{print $1}' /proc/mounts)" in
++	*ubiblock0_4*) run=1 ;;
++	*ubiblock0_6*) run=2 ;;
++	*) return 0 ;;
++	esac
++	cur=$(head -c 1280 /dev/ubi0_1 2>/dev/null | tr '\000' '\n' | sed -n 's/^.*COMMITTED=\([12]\).*$/\1/p' | head -n1)
++	[ -n "$cur" ] && [ "$cur" != "$run" ] || return 0
++	rr=$(dmesg 2>/dev/null | sed -n 's/^.*bcm96764: marker channel up, reset_reason=\([0-9a-f]\{8\}\).*$/\1/p' | tail -n1)
++	if [ -z "$rr" ]; then
++		why="boot reason not in the kernel log"
++	elif [ $(((0x$rr >> 8) & 0xf)) -eq 1 ]; then
++		why="boot reason 0x$rr: ACTIVATE"
++	else
++		why="boot reason 0x$rr: not ACTIVATE"
++	fi
++	echo "$run" > /tmp/cudy-trial
++	cudy_trial_log "one-time boot of slot $run ($why); slot $cur stays committed, the next reset returns to it. Keep this firmware with: cudy-trial-keep --yes"
++}
++
++boot_hook_add preinit_main cudy_trial
+diff --git a/kernel/rootfs-overlay-release/usr/sbin/cudy-trial-keep b/kernel/rootfs-overlay-release/usr/sbin/cudy-trial-keep
+new file mode 100755
+index 0000000..cde1e51
+--- /dev/null
++++ b/kernel/rootfs-overlay-release/usr/sbin/cudy-trial-keep
+@@ -0,0 +1,14 @@
++#!/bin/sh
++# Keep the firmware of a trial boot (cudy-install.ts --no-commit): commit the
++# slot we are running from. A trial leaves the factory slot committed, so
++# without this the next reset of any kind returns to the factory firmware (the
++# loader boots the committed slot; see /lib/preinit/77_cudy_trial).
++set -e
++run=$(cat /tmp/cudy-trial 2>/dev/null || true)
++[ -n "$run" ] || { echo "this boot is not a trial boot; nothing to do"; exit 0; }
++[ "$1" = "--yes" ] || { echo "commits slot $run for good (the factory slot stays as the fallback for cudy-update to-stock). Re-run with --yes"; exit 1; }
++ubiwrite /dev/ubi0_1 /usr/share/cudy/meta-committed$run.bin >/dev/null
++ubiwrite /dev/ubi0_2 /usr/share/cudy/meta-committed$run.bin >/dev/null
++sync
++rm -f /tmp/cudy-trial
++echo "slot $run committed; it stays the boot slot"
+diff --git a/tools/install/install-on-router.sh b/tools/install/install-on-router.sh
+index 75db079..1ebf322 100644
+--- a/tools/install/install-on-router.sh
++++ b/tools/install/install-on-router.sh
+@@ -9,7 +9,7 @@
+ #   ssh -p 2222 -i KEY root@192.168.10.1 'sh /tmp/install-on-router.sh /tmp/bootfs-release.itb /tmp/rootfs.sq'
+ #
+ # Options (environment variables):
+-#   SLOT=1|2        slot to write (default: the one the router is NOT running from)
++#   SLOT=1|2        only accepted if it is the slot the stock firmware is NOT running from
+ #   COMMIT=yes|no   yes (default): make the slot permanent; no: boot it once for a trial
+ #   REBOOT=yes|no   reboot at the end (default yes)
+ #
+@@ -18,17 +18,37 @@ set -e
+ 
+ BOOTFS=${1:?usage: install-on-router.sh <bootfs.itb> <rootfs.sq>}
+ ROOTFS=${2:?usage: install-on-router.sh <bootfs.itb> <rootfs.sq>}
+-# Which slot is free?  The factory firmware is NOT always in slot 2: writing
+-# the slot the router booted from lands on its mounted rootfs and ubiupdatevol
+-# refuses it ("volume is busy").  SLOT= still overrides.
+-if [ -z "$SLOT" ]; then
+-	committed=$(bcm_bootstate 2>&1 | sed -n 's/.*committed \([12]\).*/\1/p' | head -n1)
+-	case "$committed" in
+-	1) SLOT=2 ;;
+-	2) SLOT=1 ;;
+-	*) echo "ERROR: cannot tell which slot is running (bcm_bootstate: $(bcm_bootstate 2>&1 | head -n1)). Set SLOT=1 or SLOT=2." >&2; exit 1 ;;
++# Which slot does the factory firmware run from?  Three independent sources
++# must agree: the kernel command line (root=/dev/ubiblock0_4|6), both copies
++# of the UBI metadata (COMMITTED=N) and bcm_bootstate's "Booted Partition".
++# Only the OTHER slot is ever written; SLOT= may only confirm that choice.
++fail() { echo "ERROR: $*. Nothing was written." >&2; exit 1; }
++for v in 1 2 3 4 5 6 7 8; do
++	n=$(cat /sys/class/ubi/ubi0_$v/name 2>/dev/null || true)
++	case "$v:$n" in
++	1:metadata1|2:metadata2|3:bootfs1|4:rootfs1|5:bootfs2|6:rootfs2|7:uboot1|8:uboot2) ;;
++	*) fail "unexpected UBI layout: ubi0_$v is '$n'" ;;
+ 	esac
+-fi
++done
++case "$(cat /proc/cmdline)" in
++*root=/dev/ubiblock0_4*) RUNNING=1 ;;
++*root=/dev/ubiblock0_6*) RUNNING=2 ;;
++*) fail "cannot tell the running slot from /proc/cmdline" ;;
++esac
++meta() { head -c 1280 /dev/ubi0_$1 2>/dev/null | tr '\000' '\n' | sed -n 's/^.*COMMITTED=\([12]\).*$/\1/p' | head -n1; }
++C1=$(meta 1); C2=$(meta 2)
++CR=$(bcm_bootstate 2>&1 | sed -n 's/.*rd_metadata: committed \([12]\).*/\1/p' | head -n1)
++[ -n "$C1$C2" ] || { C1=$CR; C2=$CR; }	# raw volume read not possible here: trust libbcm_flashutil
++[ -n "$C1" ] && [ "$C1" = "$C2" ] || fail "metadata copies unreadable or different ($C1/$C2)"
++[ -z "$CR" ] || [ "$CR" = "$C1" ] || fail "bcm_bootstate says committed $CR, metadata says $C1"
++[ "$C1" = "$RUNNING" ] || fail "running slot $RUNNING but slot $C1 is committed (trial boot pending?); reboot into the committed slot first"
++case "$(bcm_bootstate 2>/dev/null | sed -n 's/^ *Booted Partition: *//p')" in
++First) [ "$RUNNING" = 1 ] || fail "bcm_bootstate says first partition, cmdline says slot $RUNNING" ;;
++Second) [ "$RUNNING" = 2 ] || fail "bcm_bootstate says second partition, cmdline says slot $RUNNING" ;;
++esac
++TARGET=$((3 - RUNNING))
++[ -z "$SLOT" ] || [ "$SLOT" = "$TARGET" ] || fail "SLOT=$SLOT refused: stock runs from slot $RUNNING, only slot $TARGET may be written"
++SLOT=$TARGET
+ COMMIT=${COMMIT:-yes}
+ REBOOT=${REBOOT:-yes}
+ LEB=126976
+@@ -54,6 +74,15 @@ case "$model" in
+ *) die "unexpected board '$model' (need BCM96764 / Cudy WR3600)" ;;
+ esac
+ [ -e "$BVOL" ] && [ -e "$RVOL" ] || die "UBI volumes $BVOL/$RVOL not present"
++board=$(echo "$model" | sed -n 's#.*BCM96764/\(R[0-9]*\).*#\1#p')
++img=$(grep -ao 'Broadcom BCM96764/R[0-9]*' "$BOOTFS" | head -n1 | sed 's#.*/##')
++if [ "$board" = R82 ] || [ "$img" = R82 ]; then
++	[ "$board" = "$img" ] || die "board $board but the bootfs is built for $img (WR3600E: bootfs-wr3600e.itb)"
++fi
++guard() {	# last check before a write: only the target slot's two volumes
++	[ "$SLOT" != "$RUNNING" ] || die "refusing to write the running slot $RUNNING"
++	case "$SLOT:$1" in 1:/dev/ubi0_3|1:/dev/ubi0_4|2:/dev/ubi0_5|2:/dev/ubi0_6) ;; *) die "refusing to write $1 (not a volume of slot $SLOT)" ;; esac
++}
+ for v in 3 4 5 6; do
+ 	n=$(cat /sys/class/ubi/ubi0_$v/name 2>/dev/null || true)
+ 	case "$v:$n" in 3:bootfs1|4:rootfs1|5:bootfs2|6:rootfs2) ;; *) die "unexpected UBI layout: ubi0_$v is '$n'" ;; esac
+@@ -85,17 +114,18 @@ grow_vol() {	# $1 = /dev/ubi0_N, $2 = bytes needed
+ 	cap2=$(( $(cat "$d/usable_eb_size") * $(cat "$d/reserved_ebs") ))
+ 	[ "$cap2" -ge "$need" ] || die "$1 is still too small after the resize ($cap2)"
+ }
+-grow_vol "$BVOL" "$bsize"
+-grow_vol "$RVOL" "$rsize"
++guard "$BVOL"; grow_vol "$BVOL" "$bsize"
++guard "$RVOL"; grow_vol "$RVOL" "$rsize"
+ 
+ bsha=$(sha256sum "$BOOTFS" | cut -c1-64)
+ rsha=$(sha256sum "$ROOTFS" | cut -c1-64)
+ say "board: $model"
+ say "bootfs $bsize bytes sha256 $(echo "$bsha" | cut -c1-16)  -> $BVOL"
+ say "rootfs $rsize bytes sha256 $(echo "$rsha" | cut -c1-16)  -> $RVOL"
+-say "bootstate before: $(bcm_bootstate 2>&1 | grep -m1 committed)"
++say "running slot $RUNNING, committed $C1, writing slot $SLOT"
+ 
+ # --- write --------------------------------------------------------------------
++guard "$BVOL"; guard "$RVOL"
+ say "writing bootfs"
+ ubiupdatevol "$BVOL" "$BOOTFS"
+ say "writing rootfs (takes a minute)"
+@@ -111,11 +141,19 @@ if [ "$COMMIT" = yes ]; then
+ 	bcm_bootstate "+$SLOT"
+ 	say "slot $SLOT committed"
+ else
+-	bcm_bootstate "+$SLOT" >/dev/null 2>&1 || true
+-	echo 1 > /proc/bootstate/reset_reason     # ACTIVATE: boot the other slot once
+-	say "slot $SLOT will boot ONCE; the next reboot returns to the committed slot"
++	# One-time boot, done by the loader (Broadcom TPL): slot $RUNNING stays
++	# COMMITTED and the boot reason gets ACTIVATE (1); on the next reset the TPL
++	# boots the NON-committed slot once and clears ACTIVATE. Committing $SLOT
++	# as well would invert it: slot $RUNNING once, then $SLOT for good.
++	echo 1 > /proc/bootstate/reset_reason
++	rr=$(cat /proc/bootstate/reset_reason 2>/dev/null || true)
++	# ffffffff: this boot was no software reset, the driver does not read the
++	# register back (the write still sets bit 0)
++	[ "$rr" = ffffffff ] || [ "$(( 0x${rr:-0} & 0xf ))" = 1 ] ||
++		die "boot reason reads '$rr' after writing ACTIVATE; not rebooting (slot $RUNNING stays the boot slot)"
++	say "slot $SLOT will boot ONCE; every reset after that returns to slot $RUNNING (committed). To keep it: cudy-trial-keep --yes on the new firmware"
+ fi
+-say "bootstate after: $(bcm_bootstate 2>&1 | grep -m1 committed)"
++say "metadata after: COMMITTED=$(meta 1)"
+ 
+ if [ "$REBOOT" = yes ]; then
+ 	say "rebooting; the new firmware appears in ~2 minutes as Wi-Fi 'CudyWR3600' / 12345678, 192.168.10.1"

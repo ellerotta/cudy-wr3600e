@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:02:01 +0300
+Subject: [PATCH 4/4] rootfs: wifi66 lan/dns fixes, dnsmasq shim, netspread
+
+These lived on a WR3600E as overlay files for a while. The build now
+takes them from kernel/rootfs-overlay-r82, which build.sh fills from
+files/ in the overlay repo, and drops the dead podkop sota_* crontab
+lines while it is at it.
+---
+ tools/build_r82_from_release.sh | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/tools/build_r82_from_release.sh b/tools/build_r82_from_release.sh
+index a7b2b64..1542663 100755
+--- a/tools/build_r82_from_release.sh
++++ b/tools/build_r82_from_release.sh
+@@ -5,7 +5,9 @@
+ #   bootfs-wr3600e.itb   the release kernel+initramfs, byte for byte, with the
+ #                        R82 device tree (kernel/port/fdt_96764SV1-66-R82.dts)
+ #   rootfs-wr3600e.sq    the release rootfs + r82wan.ko + preinit
+-#                        77_cudy_trial / 78_r82_wired + LED defaults
++#                        77_cudy_trial / 78_r82_wired + LED defaults, plus the
++#                        router fixes from kernel/rootfs-overlay-r82 (wifi66,
++#                        dnsmasq shim, netspread)
+ #
+ # Nothing of the tested release binaries (kernel, initramfs modules, Wi-Fi
+ # shim, blobs) is rebuilt. Only the new module r82wan.ko is compiled, against a
+@@ -85,6 +87,20 @@ install -m 0644 "$W/r82wan/r82wan.ko" "$KM/"
+ install -m 0755 "$O/lib/preinit/77_cudy_trial" "$O/lib/preinit/78_r82_wired" "$W/rootfs/lib/preinit/"
+ install -m 0755 "$O/etc/uci-defaults/95-cudy-r82-leds" "$W/rootfs/etc/uci-defaults/"
+ install -m 0755 "$O/usr/sbin/cudy-trial-keep" "$W/rootfs/usr/sbin/"
++# Fixes that ran on a WR3600E for a while before landing here (build.sh copies
++# them from files/ of the overlay repo): wifi66 with "option lan", static
++# leases and the podkop DNS hook; /etc/init.d/dnsmasq as a shim that hands
++# restarts to wifi66 (the real script stays as /etc/dnsmasq.init.openwrt and
++# remains disabled); netspread, which spreads IRQs and RPS over the 4 cores.
++F=$R/kernel/rootfs-overlay-r82
++[ -d "$F" ] || die "$F missing (build.sh copies files/ there)"
++install -m 0755 "$F/etc/init.d/wifi66" "$W/rootfs/etc/init.d/wifi66"
++mv "$W/rootfs/etc/init.d/dnsmasq" "$W/rootfs/etc/dnsmasq.init.openwrt"
++install -m 0755 "$F/etc/init.d/dnsmasq" "$W/rootfs/etc/init.d/dnsmasq"
++install -m 0755 "$F/etc/init.d/netspread" "$W/rootfs/etc/init.d/netspread"
++ln -sf ../init.d/netspread "$W/rootfs/etc/rc.d/S99netspread"
++# podkop dropped its sota_* commands; the release crontab still calls them
++sed -i '/podkop sota_/d' "$W/rootfs/etc/crontabs/root"
+ sed -i -e "s/^version=.*/version=$VER/" \
+        -e "s#^wired=.*#wired=eth0 WAN (SF2 P0, internal GPHY) + eth1 LAN1-4 (split=1); WR3600E/R82: eth0 = eth1 VLAN 2 (switch port 3), eth1 LAN1-3#" \
+        "$W/rootfs/etc/cudy-release"

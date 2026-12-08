@@ -1,0 +1,538 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:00:57 +0300
+Subject: [PATCH 1/4] r82: wan on switch port 3 via 802.1q
+
+The WR3600E has no SoC GPHY jack. All four ports sit on the external
+BCM53134, and stock uses port 3 as WAN. r82wan.ko puts port 3 in VLAN 2
+(tagged towards the SoC) and 0-2 in VLAN 1, and 78_r82_wired turns
+eth1.2 into eth0 so the rest of the port keeps calling the WAN eth0.
+
+Also the R82 LED names, and r82wan.ko plus an R82 FIT in build_release.sh.
+---
+ .../etc/uci-defaults/95-cudy-r82-leds         |  31 ++
+ .../lib/preinit/78_r82_wired                  |  48 +++
+ port66/r82wan/Kbuild                          |   3 +
+ port66/r82wan/r82wan.c                        | 356 ++++++++++++++++++
+ tools/build_release.sh                        |  16 +-
+ 5 files changed, 452 insertions(+), 2 deletions(-)
+ create mode 100755 kernel/rootfs-overlay-release/etc/uci-defaults/95-cudy-r82-leds
+ create mode 100755 kernel/rootfs-overlay-release/lib/preinit/78_r82_wired
+ create mode 100644 port66/r82wan/Kbuild
+ create mode 100644 port66/r82wan/r82wan.c
+
+diff --git a/kernel/rootfs-overlay-release/etc/uci-defaults/95-cudy-r82-leds b/kernel/rootfs-overlay-release/etc/uci-defaults/95-cudy-r82-leds
+new file mode 100755
+index 0000000..fd90c95
+--- /dev/null
++++ b/kernel/rootfs-overlay-release/etc/uci-defaults/95-cudy-r82-leds
+@@ -0,0 +1,31 @@
++#!/bin/sh
++# WR3600E (R82) panel LEDs: lan1/lan2/lan3 instead of one "lan", plus a red
++# "internet". The WAN is a VLAN on the LAN trunk here, whose carrier is always
++# up, so the WAN LEDs show traffic only.
++case "$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)" in
++*BCM96764/R82*) ;;
++*) exit 0 ;;
++esac
++uci -q batch <<'UCI'
++set system.led_wan.mode='tx rx'
++set system.led_lan.sysfs='oem:green:lan1'
++set system.led_lan.dev='eth1'
++set system.led_lan.mode='tx rx'
++set system.led_lan2=led
++set system.led_lan2.name='lan2'
++set system.led_lan2.sysfs='oem:green:lan2'
++set system.led_lan2.trigger='none'
++set system.led_lan2.default='0'
++set system.led_lan3=led
++set system.led_lan3.name='lan3'
++set system.led_lan3.sysfs='oem:green:lan3'
++set system.led_lan3.trigger='none'
++set system.led_lan3.default='0'
++set system.led_internet_red=led
++set system.led_internet_red.name='internet (red)'
++set system.led_internet_red.sysfs='oem:red:internet'
++set system.led_internet_red.trigger='none'
++set system.led_internet_red.default='0'
++commit system
++UCI
++exit 0
+diff --git a/kernel/rootfs-overlay-release/lib/preinit/78_r82_wired b/kernel/rootfs-overlay-release/lib/preinit/78_r82_wired
+new file mode 100755
+index 0000000..b416f8d
+--- /dev/null
++++ b/kernel/rootfs-overlay-release/lib/preinit/78_r82_wired
+@@ -0,0 +1,48 @@
++#!/bin/sh
++# Cudy WR3600E (board BCM96764/R82): all four jacks are on the external
++# BCM53134; jack "WAN" is switch port 3, LAN1-3 are ports 0-2. The SoC GPHY
++# port that is the WAN on the WR3600 (R77) is not wired on this board.
++#
++# r82wan.ko puts port 3 into VLAN 2 (tagged towards the SoC) and ports 0-2
++# into VLAN 1 (untagged), so eth1 keeps carrying the LAN exactly as on the
++# WR3600 and the WAN arrives as VLAN 2 on eth1. The VLAN device is named eth0,
++# the name every script of this firmware uses for the WAN (netifd 'wan',
++# nft rules, LEDs, eth0.N provider VLANs, pppoe over eth0); the unused GPHY
++# netdev enet6764 created as eth0 is renamed to gphy0 first.
++#
++# Runs early in preinit so the window in which the switch still forwards
++# between all ports (extsw6764 opens it any-to-any in the initramfs) is a few
++# seconds of boot, before any service is up.
++
++r82_log() { echo "cudy66: r82: $*" > /dev/kmsg 2>/dev/null; }
++
++r82_wired() {
++	local M=/lib/modules/6.6.93 base mac last
++
++	case "$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)" in
++	*BCM96764/R82*) ;;
++	*) return 0 ;;
++	esac
++	[ -e /sys/class/net/eth1 ] || { r82_log "no eth1 (enet6764 split not loaded?); no WAN"; return 0; }
++	if ! insmod $M/r82wan.ko 2>/dev/null && ! /usr/bin/insmodf $M/r82wan.ko 2>/dev/null; then
++		r82_log "r82wan.ko failed (see dmesg); WAN not available"
++		return 0
++	fi
++	# factory WAN MAC = LAN MAC + 1 (stock R82 DT: mtd-mac-address-increment
++	# on port_ext_gphy3), same last-byte arithmetic as sysport6764.c
++	base=$(cat /sys/class/net/eth1/address)
++	last=$(printf '%02x' $(( (0x${base##*:} + 1) & 0xff )))
++	mac=${base%:*}:$last
++	if [ -e /sys/class/net/eth0 ] && [ ! -e /sys/class/net/eth0/lower_eth1 ]; then
++		ip link set dev eth0 down 2>/dev/null
++		ip link set dev eth0 name gphy0 || { r82_log "cannot rename eth0; no WAN"; return 0; }
++	fi
++	ip link set dev eth1 up
++	ip link add link eth1 name eth0 type vlan id 2 ||
++		{ r82_log "cannot create the WAN VLAN device; no WAN"; return 0; }
++	ip link set dev eth0 address "$mac" || r82_log "cannot set the WAN MAC $mac"
++	ip link set dev eth0 up
++	r82_log "WAN = switch port 3 as eth0 (eth1 VLAN 2, $mac), LAN1-3 = eth1"
++}
++
++boot_hook_add preinit_main r82_wired
+diff --git a/port66/r82wan/Kbuild b/port66/r82wan/Kbuild
+new file mode 100644
+index 0000000..e27cf33
+--- /dev/null
++++ b/port66/r82wan/Kbuild
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier: GPL-2.0
++# WR3600E (R82): WAN on BCM53134 port 3 via 802.1Q (see r82wan.c)
++obj-m += r82wan.o
+diff --git a/port66/r82wan/r82wan.c b/port66/r82wan/r82wan.c
+new file mode 100644
+index 0000000..ae6be9b
+--- /dev/null
++++ b/port66/r82wan/r82wan.c
+@@ -0,0 +1,356 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * r82wan - WAN/LAN separation on the external BCM53134 for the Cudy WR3600E
++ * (board BCM96764/R82).
++ *
++ * On the WR3600 (R77) the WAN jack is the SoC's internal GPHY (SF2 port 0) and
++ * enet6764 split=1 turns it into its own netdev (eth0). The WR3600E has no
++ * such jack: its SoC GPHY port is disabled in the stock device tree and all
++ * four jacks sit on the external BCM53134 behind the 2.5G SerDes (SF2 port 5,
++ * eth1). The stock firmware uses switch port 3 as WAN ("wan-detect: fixed wan
++ * set eth3", network.wan.ifname='eth3').
++ *
++ * This module programs the 53134 so that the CPU can tell the two apart with
++ * plain 802.1Q, which this kernel has (CONFIG_VLAN_8021Q=y; no DSA):
++ *
++ *   VLAN 1 (LAN): ports 0..2 untagged + port 8 (uplink to the SoC) untagged
++ *   VLAN 2 (WAN): port 3 untagged     + port 8 tagged
++ *   PVID: ports 0..2 and 8 = 1, port 3 = 2
++ *   port-based VLAN masks as a second fence: LAN ports {0,1,2,8}, WAN {3,8}
++ *
++ * so LAN frames reach eth1 exactly as before (untagged, eth1 stays in br-lan)
++ * and WAN frames arrive on eth1 tagged with VID 2, which the 8021q layer hands
++ * to the VLAN device on eth1 before the bridge sees them. The SF2 runs with
++ * 802.1Q off (sf2_6764.c clears VLAN_CTRL0..5), so it passes the tag through.
++ *
++ * Register layout: the BCM53125-family layout that mainline b53 uses for the
++ * BCM53134 (chip id 0x5075; drivers/net/dsa/b53/b53_regs.h, b53_common.c
++ * b53_enable_vlan()/b53_set_vlan_entry()). Register access goes through the
++ * 53134 pseudo-PHY on the SF2 MDIO master, exactly like extsw6764.c, using the
++ * sf2_mdio_read()/sf2_mdio_write() exported by enet6764.ko.
++ *
++ * The module is loaded once, early in preinit, after extsw6764 has brought the
++ * switch up (initramfs). It only writes switch registers; it exports nothing
++ * and keeps no state, so unloading it changes nothing.
++ */
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/delay.h>
++#include <linux/mutex.h>
++
++#define DRV "r82wan"
++
++extern int sf2_mdio_read(int phy_addr, int reg);
++extern int sf2_mdio_write(int phy_addr, int reg, u16 val);
++
++/* pseudo-PHY (bcm_ethsw_ext.c, same as extsw6764.c) */
++#define PSEUDO_PHY_ADDR		0x1e
++#define REG_PSEUDO_MII_16	0x10
++#define REG_PSEUDO_MII_17	0x11
++#define REG_PSEUDO_MII_24	0x18
++#define REG_PSEUDO_MII_25	0x19
++#define PPM16_PAGE_SHIFT	8
++#define PPM16_MDIO_ENABLE	0x01
++#define PPM17_REG_SHIFT		8
++#define PPM17_OP_WRITE		0x01
++#define PPM17_OP_READ		0x02
++#define PPM17_OP_MASK		0x03
++
++/* b53_regs.h */
++#define B53_CTRL_PAGE		0x00
++#define  B53_FAST_AGE_CTRL	0x88
++#define   FAST_AGE_STATIC	BIT(0)
++#define   FAST_AGE_DYNAMIC	BIT(1)
++#define   FAST_AGE_DONE		BIT(7)
++#define B53_MGMT_PAGE		0x02
++#define  B53_DEVICE_ID		0x30
++#define B53_ARLIO_PAGE		0x05
++#define  B53_VT_ACCESS		0x80
++#define  B53_VT_INDEX		0x81
++#define  B53_VT_ENTRY		0x83
++#define   VTA_CMD_WRITE		0
++#define   VTA_CMD_READ		1
++#define   VTA_START_CMD		BIT(7)
++#define   VTE_MEMBERS		0x1ff
++#define   VTE_UNTAG_S		9
++#define B53_PVLAN_PAGE		0x31
++#define  B53_PVLAN_PORT_MASK(i)	((i) * 2)
++#define B53_VLAN_PAGE		0x34
++#define  B53_VLAN_CTRL0		0x00
++#define   VC0_VID_HASH_VID	BIT(5)
++#define   VC0_VID_CHK_EN	BIT(6)
++#define   VC0_VLAN_EN		BIT(7)
++#define  B53_VLAN_CTRL1		0x01
++#define   VC1_RX_MCST_FWD_EN	BIT(2)
++#define   VC1_RX_MCST_UNTAG_EN	BIT(3)
++#define  B53_VLAN_CTRL4		0x05
++#define   VC4_ING_VID_CHECK_S	6
++#define   VC4_ING_VID_CHECK_MASK (0x3 << VC4_ING_VID_CHECK_S)
++#define   VC4_ING_VID_VIO_DROP	1
++#define  B53_VLAN_CTRL5		0x06
++#define   VC5_VID_FFF_EN	BIT(2)
++#define   VC5_DROP_VTABLE_MISS	BIT(3)
++#define  B53_VLAN_PORT_DEF_TAG(i) (0x10 + 2 * (i))
++
++#define BCM53134_DEVICE_ID	0x5075
++#define IMP_PORT		8
++
++static int wan_port = 3;
++module_param(wan_port, int, 0444);
++MODULE_PARM_DESC(wan_port, "53134 port wired to the WAN jack (R82: 3)");
++static unsigned int lan_mask = 0x7;
++module_param(lan_mask, uint, 0444);
++MODULE_PARM_DESC(lan_mask, "53134 ports wired to the LAN jacks (R82: 0x7 = ports 0..2)");
++static int lan_vid = 1;
++module_param(lan_vid, int, 0444);
++static int wan_vid = 2;
++module_param(wan_vid, int, 0444);
++MODULE_PARM_DESC(wan_vid, "802.1Q VID of the WAN on the SoC uplink (eth1.<vid>)");
++static bool force_id;
++module_param(force_id, bool, 0444);
++MODULE_PARM_DESC(force_id, "program the switch even if its id is not 0x5075");
++static unsigned int switch_id;
++module_param(switch_id, uint, 0444);
++MODULE_PARM_DESC(switch_id, "external switch id read at load time (read-only)");
++
++static int sw_wait_op(void)
++{
++	int i, v;
++
++	for (i = 0; i < 20; i++) {
++		v = sf2_mdio_read(PSEUDO_PHY_ADDR, REG_PSEUDO_MII_17);
++		if (v < 0)
++			return v;
++		if (!(v & PPM17_OP_MASK))
++			return 0;
++		udelay(10);
++	}
++	return -ETIMEDOUT;
++}
++
++static int sw_page(int page)
++{
++	return sf2_mdio_write(PSEUDO_PHY_ADDR, REG_PSEUDO_MII_16,
++			      (u16)((page << PPM16_PAGE_SHIFT) | PPM16_MDIO_ENABLE));
++}
++
++static int sw_rreg(int page, int reg, int len, u32 *out)
++{
++	int ret, v;
++	u32 data;
++
++	ret = sw_page(page);
++	if (!ret)
++		ret = sf2_mdio_write(PSEUDO_PHY_ADDR, REG_PSEUDO_MII_17,
++				     (u16)((reg << PPM17_REG_SHIFT) | PPM17_OP_READ));
++	if (!ret)
++		ret = sw_wait_op();
++	if (ret)
++		return ret;
++	v = sf2_mdio_read(PSEUDO_PHY_ADDR, REG_PSEUDO_MII_24);
++	if (v < 0)
++		return v;
++	data = (u16)v;
++	if (len == 1)
++		data &= 0xff;
++	if (len == 4) {
++		v = sf2_mdio_read(PSEUDO_PHY_ADDR, REG_PSEUDO_MII_25);
++		if (v < 0)
++			return v;
++		data |= (u32)(u16)v << 16;
++	}
++	*out = data;
++	return 0;
++}
++
++static int sw_wreg(int page, int reg, u32 data, int len)
++{
++	int ret;
++
++	ret = sw_page(page);
++	if (!ret)
++		ret = sf2_mdio_write(PSEUDO_PHY_ADDR, REG_PSEUDO_MII_24,
++				     (u16)(len == 1 ? (data & 0xff) : data));
++	if (!ret && len == 4)
++		ret = sf2_mdio_write(PSEUDO_PHY_ADDR, REG_PSEUDO_MII_25,
++				     (u16)(data >> 16));
++	if (!ret)
++		ret = sf2_mdio_write(PSEUDO_PHY_ADDR, REG_PSEUDO_MII_17,
++				     (u16)((reg << PPM17_REG_SHIFT) | PPM17_OP_WRITE));
++	if (!ret)
++		ret = sw_wait_op();
++	return ret;
++}
++
++static int vt_op(u8 op)
++{
++	u32 v;
++	int i, ret;
++
++	ret = sw_wreg(B53_ARLIO_PAGE, B53_VT_ACCESS, VTA_START_CMD | op, 1);
++	if (ret)
++		return ret;
++	for (i = 0; i < 10; i++) {
++		ret = sw_rreg(B53_ARLIO_PAGE, B53_VT_ACCESS, 1, &v);
++		if (ret)
++			return ret;
++		if (!(v & VTA_START_CMD))
++			return 0;
++		usleep_range(100, 200);
++	}
++	return -ETIMEDOUT;
++}
++
++static int vlan_set(u16 vid, u32 members, u32 untag)
++{
++	u32 back;
++	int ret;
++
++	ret = sw_wreg(B53_ARLIO_PAGE, B53_VT_INDEX, vid, 2);
++	if (!ret)
++		ret = sw_wreg(B53_ARLIO_PAGE, B53_VT_ENTRY,
++			      (untag << VTE_UNTAG_S) | members, 4);
++	if (!ret)
++		ret = vt_op(VTA_CMD_WRITE);
++	/* read it back: a silent mismatch here would mean the register map is
++	 * not what we think it is, and enabling 802.1Q would cut the LAN */
++	if (!ret)
++		ret = sw_wreg(B53_ARLIO_PAGE, B53_VT_INDEX, vid, 2);
++	if (!ret)
++		ret = vt_op(VTA_CMD_READ);
++	if (!ret)
++		ret = sw_rreg(B53_ARLIO_PAGE, B53_VT_ENTRY, 4, &back);
++	if (ret)
++		return ret;
++	back &= (VTE_MEMBERS << VTE_UNTAG_S) | VTE_MEMBERS;
++	if (back != ((untag << VTE_UNTAG_S) | members)) {
++		pr_err(DRV ": VLAN %u readback 0x%05x, wrote 0x%05x\n", vid, back,
++		       (untag << VTE_UNTAG_S) | members);
++		return -EIO;
++	}
++	return 0;
++}
++
++static int fast_age(void)
++{
++	u32 v;
++	int i, ret;
++
++	ret = sw_wreg(B53_CTRL_PAGE, B53_FAST_AGE_CTRL,
++		      FAST_AGE_DONE | FAST_AGE_DYNAMIC | FAST_AGE_STATIC, 1);
++	for (i = 0; !ret && i < 10; i++) {
++		ret = sw_rreg(B53_CTRL_PAGE, B53_FAST_AGE_CTRL, 1, &v);
++		if (!ret && !(v & FAST_AGE_DONE))
++			break;
++		usleep_range(1000, 2000);
++	}
++	if (!ret)
++		ret = sw_wreg(B53_CTRL_PAGE, B53_FAST_AGE_CTRL, 0, 1);
++	return ret;
++}
++
++static int __init r82wan_init(void)
++{
++	u32 wan = BIT(wan_port), imp = BIT(IMP_PORT), v, vc0, vc1, vc4, vc5;
++	int i, ret;
++
++	if (wan_port < 0 || wan_port > 7 || (lan_mask & ~0xffu) || (lan_mask & wan) ||
++	    !lan_mask || lan_vid < 1 || wan_vid < 1 || lan_vid > 4094 ||
++	    wan_vid > 4094 || lan_vid == wan_vid)
++		return -EINVAL;
++
++	ret = sw_rreg(B53_MGMT_PAGE, B53_DEVICE_ID, 4, &switch_id);
++	if (ret) {
++		pr_err(DRV ": cannot read the external switch id (%d); enet6764 not up?\n", ret);
++		return ret;
++	}
++	pr_info(DRV ": external switch id 0x%08x\n", switch_id);
++	if ((switch_id & 0xffff) != BCM53134_DEVICE_ID && !force_id) {
++		pr_err(DRV ": not a BCM53134 (0x%x); refusing to program it\n", switch_id);
++		return -ENODEV;
++	}
++
++	/* 1. port-based fence first: from here on the WAN jack can no longer
++	 *    reach the LAN jacks, whatever happens below */
++	for (i = 0; i < 8; i++) {
++		if (lan_mask & BIT(i))
++			ret = sw_wreg(B53_PVLAN_PAGE, B53_PVLAN_PORT_MASK(i), lan_mask | imp, 2);
++		else if (i == wan_port)
++			ret = sw_wreg(B53_PVLAN_PAGE, B53_PVLAN_PORT_MASK(i), wan | imp, 2);
++		else
++			continue;
++		if (ret)
++			goto fail;
++	}
++
++	/* 2. VLAN table + default VIDs, while 802.1Q is still off */
++	ret = vlan_set(lan_vid, lan_mask | imp, lan_mask | imp);
++	if (!ret)
++		ret = vlan_set(wan_vid, wan | imp, wan);
++	if (ret)
++		goto fail;
++	for (i = 0; i <= IMP_PORT; i++) {
++		if (!(lan_mask & BIT(i)) && i != wan_port && i != IMP_PORT)
++			continue;
++		ret = sw_wreg(B53_VLAN_PAGE, B53_VLAN_PORT_DEF_TAG(i),
++			      i == wan_port ? wan_vid : lan_vid, 2);
++		if (ret)
++			goto fail;
++	}
++
++	/* 3. turn 802.1Q on with ingress filtering (b53_enable_vlan) */
++	ret = sw_rreg(B53_VLAN_PAGE, B53_VLAN_CTRL0, 1, &vc0);
++	if (!ret)
++		ret = sw_rreg(B53_VLAN_PAGE, B53_VLAN_CTRL1, 1, &vc1);
++	if (!ret)
++		ret = sw_rreg(B53_VLAN_PAGE, B53_VLAN_CTRL4, 1, &vc4);
++	if (!ret)
++		ret = sw_rreg(B53_VLAN_PAGE, B53_VLAN_CTRL5, 1, &vc5);
++	if (ret)
++		goto fail;
++	vc0 |= VC0_VLAN_EN | VC0_VID_CHK_EN | VC0_VID_HASH_VID;
++	vc1 |= VC1_RX_MCST_UNTAG_EN | VC1_RX_MCST_FWD_EN;
++	vc4 = (vc4 & ~VC4_ING_VID_CHECK_MASK) | (VC4_ING_VID_VIO_DROP << VC4_ING_VID_CHECK_S);
++	vc5 = (vc5 | VC5_DROP_VTABLE_MISS) & ~VC5_VID_FFF_EN;
++	ret = sw_wreg(B53_VLAN_PAGE, B53_VLAN_CTRL1, vc1, 1);
++	if (!ret)
++		ret = sw_wreg(B53_VLAN_PAGE, B53_VLAN_CTRL4, vc4, 1);
++	if (!ret)
++		ret = sw_wreg(B53_VLAN_PAGE, B53_VLAN_CTRL5, vc5, 1);
++	if (!ret)
++		ret = sw_wreg(B53_VLAN_PAGE, B53_VLAN_CTRL0, vc0, 1);
++	if (!ret)
++		ret = sw_rreg(B53_VLAN_PAGE, B53_VLAN_CTRL0, 1, &v);
++	if (ret)
++		goto fail;
++	if (!(v & VC0_VLAN_EN)) {
++		pr_err(DRV ": 802.1Q enable did not stick (ctrl0 0x%02x)\n", v);
++		ret = -EIO;
++		goto fail;
++	}
++
++	/* 4. forget addresses learned before the VLANs existed */
++	ret = fast_age();
++	if (ret)
++		pr_warn(DRV ": fast age failed (%d), entries age out by themselves\n", ret);
++
++	pr_info(DRV ": WAN = switch port %d (VID %d tagged on the uplink), LAN = mask 0x%x (VID %d untagged)\n",
++		wan_port, wan_vid, lan_mask, lan_vid);
++	return 0;
++
++fail:
++	/* The port-based fence (step 1) stays if it was written: WAN and LAN
++	 * remain separated, the WAN simply has no path to the CPU. */
++	pr_err(DRV ": programming failed (%d); WAN jack isolated, no WAN\n", ret);
++	return ret;
++}
++
++static void __exit r82wan_exit(void)
++{
++}
++
++module_init(r82wan_init);
++module_exit(r82wan_exit);
++MODULE_DESCRIPTION("Cudy WR3600E (R82): WAN on BCM53134 port 3 via 802.1Q");
++MODULE_LICENSE("GPL");
++MODULE_SOFTDEP("pre: enet6764 extsw6764");
+diff --git a/tools/build_release.sh b/tools/build_release.sh
+index 5bdca84..5b0b9da 100755
+--- a/tools/build_release.sh
++++ b/tools/build_release.sh
+@@ -113,12 +113,15 @@ mod port66/reboot66 ""
+ # WR3600H only: the external 2.5G cascade WAN PHY. Loaded from the rootfs
+ # when the device tree says this is an R69 board.
+ mod port66/cascade66 "$R/port66/enet66/Module.symvers $R/port66/enet66b/Module.symvers"
++# WR3600E (R82) only: WAN on external-switch port 3 via 802.1Q (preinit
++# 78_r82_wired).
++mod port66/r82wan "$R/port66/enet66/Module.symvers"
+ for m in port66/enet66/enet6764.ko port66/enet66b/serdes6764.ko \
+          port66/enet66b/extsw6764.ko port66/leds66/leds-bca-cled.ko \
+          port66/vpcie66/vpcie66.ko bsp-6.6/compat/bcm_shim.ko \
+          port66/shim66/h30_bpm_live.ko port66/shim66/h30_ubus_all.ko \
+          port66/shim66/h30_irqgate.ko port66/reboot66/reboot6764.ko \
+-         port66/cascade66/cascade6764.ko; do
++         port66/cascade66/cascade6764.ko port66/r82wan/r82wan.ko; do
+ 	need "$R/$m"
+ done
+ 
+@@ -218,6 +221,14 @@ cp "$FIT/bootfs-wr3600h.itb" "$REL/bootfs-wr3600h.itb"
+ hsz=$(stat -c%s "$REL/bootfs-wr3600h.itb")
+ echo "bootfs-wr3600h.itb: $hsz bytes ($(( (hsz + 126975) / 126976 )) LEB)"
+ [ "$hsz" -le "$BOOTFS_MAX" ] || die "WR3600H bootfs exceeds 27 LEB ($BOOTFS_MAX bytes)"
++# WR3600E (R82): same kernel, R82 device tree (SoC GPHY port disabled, WAN MAC
++# on external-switch port 3, R82 LED pins). The WAN itself is set up by the
++# rootfs (78_r82_wired). UNTESTED on hardware.
++cp "$R/kernel/port/fdt_96764SV1-66-R82.dtb" "$FIT/fdt.dtb"
++( cd "$FIT" && "$MK" -f bootfs66.its bootfs-wr3600e.itb >/dev/null )
++cp "$FIT/bootfs-wr3600e.itb" "$REL/bootfs-wr3600e.itb"
++esz=$(stat -c%s "$REL/bootfs-wr3600e.itb")
++[ "$esz" -le "$BOOTFS_MAX" ] || die "WR3600E bootfs exceeds 27 LEB ($BOOTFS_MAX bytes)"
+ cp "$R/kernel/port/fdt_96764SV1-66.dtb" "$FIT/fdt.dtb"
+ 
+ # ---------------------------------------------------------------------------
+@@ -283,6 +294,7 @@ cp "$R/port66/enet66/enet6764.ko" "$R/port66/enet66b/serdes6764.ko" \
+    "$R/port66/shim66/h30_bpm_live.ko" "$R/port66/shim66/h30_ubus_all.ko" \
+    "$R/port66/shim66/h30_irqgate.ko" "$R/port66/reboot66/reboot6764.ko" \
+    "$R/port66/cascade66/cascade6764.ko" \
++   "$R/port66/r82wan/r82wan.ko" \
+    "$KM/"
+ # Firmware for the WR3600H WAN PHY.  The stock bootloader normally uploads it
+ # already (its R69 defconfig has CONFIG_BCM_PHY_BLACKFIN_B0=y), so this is the
+@@ -351,7 +363,7 @@ source=cudy-wr3600-6.6-src-$VER
+ kernel=6.6.93
+ openwrt=24.10.2
+ target=armsr/armv7
+-wired=eth0 WAN (SF2 P0, internal GPHY) + eth1 LAN1-4 (split=1)
++wired=eth0 WAN (SF2 P0, internal GPHY) + eth1 LAN1-4 (split=1); WR3600E/R82: eth0 = eth1 VLAN 2 (switch port 3), eth1 LAN1-3
+ wifi=stock wl.ko (Broadcom 4.19 blob) via bcm_shim
+ built=$BUILT_UTC
+ EOF

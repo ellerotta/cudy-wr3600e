@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:01:31 +0300
+Subject: [PATCH 3/4] tools: wr3600e images as a repack of the release
+
+Same kernel, initramfs and Wi-Fi blobs as the published release, byte
+for byte. Only the FIT's device tree is swapped for the R82 one and
+r82wan.ko is built against the release config, with the release
+kernel's symbol CRCs harvested from its own modules.
+
+The ELF and FIT checks run under bun (tools/r82/r82-build.ts), and
+the host installer shipped next to the images is cudy-install.ts.
+---
+ tools/build_r82_from_release.sh | 104 ++++++++++++++++++++++++++++++++
+ 1 file changed, 104 insertions(+)
+ create mode 100755 tools/build_r82_from_release.sh
+
+diff --git a/tools/build_r82_from_release.sh b/tools/build_r82_from_release.sh
+new file mode 100755
+index 0000000..a7b2b64
+--- /dev/null
++++ b/tools/build_r82_from_release.sh
+@@ -0,0 +1,104 @@
++#!/bin/bash
++# ---------------------------------------------------------------------------
++# WR3600E (board BCM96764/R82) images, built ON TOP OF a published release:
++#
++#   bootfs-wr3600e.itb   the release kernel+initramfs, byte for byte, with the
++#                        R82 device tree (kernel/port/fdt_96764SV1-66-R82.dts)
++#   rootfs-wr3600e.sq    the release rootfs + r82wan.ko + preinit
++#                        77_cudy_trial / 78_r82_wired + LED defaults
++#
++# Nothing of the tested release binaries (kernel, initramfs modules, Wi-Fi
++# shim, blobs) is rebuilt. Only the new module r82wan.ko is compiled, against a
++# Linux 6.6.93 tree configured with the release config, and they carry the
++# release kernel's symbol CRCs (taken from the release modules' __versions),
++# so it loads with plain insmod.
++#
++# Inputs (env): REL_ITB REL_SQ (release files), KSRC KBUILD (prepared kernel
++# tree, `make modules_prepare` done), TC (cross prefix), DTC MKSQ UNSQ (host
++# tools), OUT (output dir), BUN (default "bun": the ELF and FIT checks live in
++# tools/r82/r82-build.ts). The R82 dts/dtb and tools/r82/*.ts are copied in by
++# build.sh of github.com/ellerotta/cudy-wr3600e, which keeps them as the
++# single source.
++# ---------------------------------------------------------------------------
++set -euo pipefail
++R=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
++: "${REL_ITB:?}" "${REL_SQ:?}" "${KSRC:?}" "${KBUILD:?}" "${TC:?}" "${DTC:?}" "${MKSQ:?}" "${UNSQ:?}" "${OUT:?}"
++REL_VER=${REL_VER:-2026-11-24}
++REL_ITB_SHA=${REL_ITB_SHA:-fd17fcd690e1aa6f141241667f252e87b4290a15a52077f719e1338a07ff5a35}
++REL_SQ_SHA=${REL_SQ_SHA:-29c0250ef1e740770560eaca922448488c097e48703257caa4071f87bd46e89f}
++VER=${VER:-$REL_VER-r82.1}
++export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(date -u -d "${REL_VER} 00:00:00" +%s)}
++W=${W:-$R/.work/r82}
++BOOTFS_MAX=$((27 * 126976))
++JOBS=${JOBS:-4}
++BUN=${BUN:-bun}
++H=$R/tools/r82/r82-build.ts
++say() { printf '\n=== %s ===\n' "$*"; }
++die() { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
++
++say "0 inputs"
++echo "$REL_ITB_SHA  $REL_ITB" | sha256sum -c --quiet || die "release bootfs checksum"
++echo "$REL_SQ_SHA  $REL_SQ" | sha256sum -c --quiet || die "release rootfs checksum"
++rm -rf "$W"; mkdir -p "$W" "$OUT"
++
++say "1 release rootfs"
++"$UNSQ" -q -no-xattrs -d "$W/rootfs" "$REL_SQ" >/dev/null
++KM=$W/rootfs/lib/modules/6.6.93
++[ -f "$KM/extsw6764.ko" ] && [ -f "$KM/enet6764.ko" ] || die "release rootfs lacks the enet modules"
++
++say "2 symbol CRCs of the release kernel"
++# Every release module records the CRC of each symbol it imports in __versions
++# (struct modversion_info: u32 crc + name[60] on 32-bit ARM). Collect them all;
++# they are the CRCs the running kernel checks against.
++"$BUN" "$H" symvers "$KM" "$W/Module.symvers"
++
++say "3 modules"
++for m in r82wan; do
++	rm -rf "$W/$m"; cp -r "$R/port66/$m" "$W/$m"
++	make -s -C "$KSRC" O="$KBUILD" ARCH=arm CROSS_COMPILE="$TC" M="$W/$m" \
++		KBUILD_EXTRA_SYMBOLS="$W/Module.symvers" -j"$JOBS" modules
++	"${TC}strip" --strip-debug "$W/$m/$m.ko"
++done
++# The new module must look exactly like the release modules to the kernel:
++# same vermagic, same struct module size, every import with a release CRC.
++"$BUN" "$H" check-modules "$KM/reboot6764.ko" "$W/Module.symvers" "$W/r82wan/r82wan.ko"
++
++say "4 R82 device tree"
++"$DTC" -I dts -O dtb -q -o "$W/fdt-r82.dtb" "$R/kernel/port/fdt_96764SV1-66-R82.dts"
++cmp -s "$W/fdt-r82.dtb" "$R/kernel/port/fdt_96764SV1-66-R82.dtb" || die "R82 .dts and .dtb in the tree differ"
++grep -aq 'Broadcom BCM96764/R82' "$W/fdt-r82.dtb" || die "R82 dtb has the wrong model"
++
++say "5 bootfs-wr3600e.itb"
++# Decompile the release FIT, put the R82 dtb into the fdt image and its sha256
++# into that image's hash node. The kernel image node stays byte-identical.
++"$DTC" -I dtb -O dts -q "$REL_ITB" > "$W/rel.its"
++"$BUN" "$H" fit-its "$W/rel.its" "$W/fdt-r82.dtb" "$W/r82.its"
++"$DTC" -I dts -O dtb -q -o "$OUT/bootfs-wr3600e.itb" "$W/r82.its"
++"$BUN" "$H" fit-verify "$REL_ITB" "$OUT/bootfs-wr3600e.itb" "$W/fdt-r82.dtb"
++bsz=$(stat -c%s "$OUT/bootfs-wr3600e.itb")
++[ "$bsz" -le "$BOOTFS_MAX" ] || die "bootfs exceeds 27 LEB"
++echo "bootfs-wr3600e.itb: $bsz bytes ($(( (bsz + 126975) / 126976 )) LEB)"
++
++say "6 rootfs-wr3600e.sq"
++O=$R/kernel/rootfs-overlay-release
++install -m 0644 "$W/r82wan/r82wan.ko" "$KM/"
++install -m 0755 "$O/lib/preinit/77_cudy_trial" "$O/lib/preinit/78_r82_wired" "$W/rootfs/lib/preinit/"
++install -m 0755 "$O/etc/uci-defaults/95-cudy-r82-leds" "$W/rootfs/etc/uci-defaults/"
++install -m 0755 "$O/usr/sbin/cudy-trial-keep" "$W/rootfs/usr/sbin/"
++sed -i -e "s/^version=.*/version=$VER/" \
++       -e "s#^wired=.*#wired=eth0 WAN (SF2 P0, internal GPHY) + eth1 LAN1-4 (split=1); WR3600E/R82: eth0 = eth1 VLAN 2 (switch port 3), eth1 LAN1-3#" \
++       "$W/rootfs/etc/cudy-release"
++echo "base=$REL_VER" >> "$W/rootfs/etc/cudy-release"
++find "$W/rootfs" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
++"$MKSQ" "$W/rootfs" "$OUT/rootfs-wr3600e.sq" -noappend -comp xz -b 262144 -all-root -no-xattrs >/dev/null
++# the repack must contain every entry of the release, with the same type and mode
++"$UNSQ" -lls "$REL_SQ" | awk 'NR>3{print $1, $NF}' | sed 's#squashfs-root##' | sort > "$W/rel.list"
++"$UNSQ" -lls "$OUT/rootfs-wr3600e.sq" | awk 'NR>3{print $1, $NF}' | sed 's#squashfs-root##' | sort > "$W/new.list"
++comm -23 "$W/rel.list" "$W/new.list" > "$W/missing.list"
++[ ! -s "$W/missing.list" ] || { head "$W/missing.list"; die "repacked rootfs lost or changed entries"; }
++echo "added: $(comm -13 "$W/rel.list" "$W/new.list" | tr '\n' ' ')"
++echo "rootfs-wr3600e.sq: $(stat -c%s "$OUT/rootfs-wr3600e.sq") bytes"
++
++say "7 checksums"
++cp "$R/tools/r82/cudy-install.ts" "$R/tools/install/install-on-router.sh" "$OUT/"
++( cd "$OUT" && sha256sum bootfs-wr3600e.itb rootfs-wr3600e.sq cudy-install.ts install-on-router.sh > SHA256SUMS && cat SHA256SUMS )
