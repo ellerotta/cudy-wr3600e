@@ -5,7 +5,12 @@
 #
 #   scripts/scrub-check.sh [dir]     (default: the repo root)
 set -uo pipefail
-export LC_ALL=en_US.UTF-8
+# Byte semantics everywhere: CI images may not have en_US.UTF-8, and in a
+# locale that is missing, grep turns [А-Я] into a byte range that matches
+# arrows and other harmless UTF-8.
+export LC_ALL=C
+# [А-Яа-яЁё] as UTF-8 bytes: U+0401, U+0410-U+044F, U+0451
+CYRILLIC=$'\xd0[\x81\x90-\xbf]|\xd1[\x80-\x8f\x91]'
 ROOT=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 cd "$ROOT" || exit 2
 SELF=scripts/scrub-check.sh
@@ -44,9 +49,9 @@ while IFS='|' read -r label re; do
 done <<<"$PATTERNS"
 
 # no Russian anywhere, patches and copied port files included
-report "cyrillic" "$(grep -InE '[А-Яа-яЁё]' "${files[@]}" 2>/dev/null)"
+report "cyrillic" "$(grep -InE "$CYRILLIC" "${files[@]}" 2>/dev/null)"
 git rev-parse HEAD >/dev/null 2>&1 &&
-	report "cyrillic (commit messages)" "$(git log --format='%h %B' | grep -E '[А-Яа-яЁё]')"
+	report "cyrillic (commit messages)" "$(git log --format='%h %B' | grep -E "$CYRILLIC")"
 
 # no Python: tools are bash, POSIX sh on the router, or TypeScript for bun
 report "python files" "$(printf '%s\n' "${files[@]}" | grep -E '\.py$')"
