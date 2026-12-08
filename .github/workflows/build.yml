@@ -1,0 +1,103 @@
+# Checks on every pull request. On a v* tag, or by hand, also build the
+# WR3600E images, sign manifest.json with the OTA key and (tags only)
+# publish a GitHub release. See "Releases" in README.md.
+name: build
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUN_VERSION: "1.3.14"
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scrub-check reads every commit message
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install dtc and shellcheck
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends device-tree-compiler shellcheck
+      - name: Scrub check
+        run: scripts/scrub-check.sh
+      - name: Tests
+        run: bun test tools/
+      - name: Device tree round trip
+        run: |
+          dtc -I dts -O dtb -q -o "$RUNNER_TEMP/r82.dtb" dts/fdt_96764SV1-66-R82.dts
+          cmp "$RUNNER_TEMP/r82.dtb" dts/fdt_96764SV1-66-R82.dtb
+      - name: Shell scripts
+        run: shellcheck -S warning build.sh scripts/*.sh
+
+  build:
+    needs: checks
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # the release on tags
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev zlib1g-dev bzip2 xz-utils
+      # downloads (release images, kernel, toolchain, tool sources; ~450 MB)
+      # and the host tools built from them. build.sh pins every file by
+      # sha256, so its hash is the cache key.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            work/dl
+            work/tools
+          key: build-${{ runner.os }}-${{ hashFiles('build.sh', 'scripts/release.sh') }}
+      - name: Version
+        id: ver
+        run: echo "version=$(scripts/release.sh version "$TAG")" >> "$GITHUB_OUTPUT"
+      - name: Build
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+        run: ./build.sh
+      - name: Pack and sign
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          if [ -n "$OTA_SIGNING_KEY" ]; then
+            trap 'rm -f "$RUNNER_TEMP/ota.sec"' EXIT
+            (umask 077; printf '%s\n' "$OTA_SIGNING_KEY" > "$RUNNER_TEMP/ota.sec")
+            export OTA_SIGNING_KEY_FILE=$RUNNER_TEMP/ota.sec
+          fi
+          scripts/release.sh pack "$TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cudy-wr3600e-${{ steps.ver.outputs.version }}
+          path: work/release/
+          if-no-files-found: error
+      - name: Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          files: work/release/*
+          body_path: work/release-notes.md
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

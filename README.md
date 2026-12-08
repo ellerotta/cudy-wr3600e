@@ -167,13 +167,14 @@ port author's private build trees, so we have not run it.
 
 ### Broadcom binaries
 
-This repo contains none: no `wl.ko`, `hnd.ko`, `wlshared.ko` or firmware.
-The Wi-Fi driver is Broadcom's proprietary 4.19 blob from Cudy's stock
-firmware, which the port runs through its `bcm_shim` compatibility layer.
-The port's published release `rootfs.sq` already contains it under
+The repository contains none: no `wl.ko`, `hnd.ko`, `wlshared.ko` or
+firmware. The Wi-Fi driver is Broadcom's proprietary 4.19 blob from Cudy's
+stock firmware, which the port runs through its `bcm_shim` compatibility
+layer. The port's published release `rootfs.sq` already contains it under
 `/lib/modules/blobs/`. `build.sh fetch` downloads that rootfs from the
 port's GitHub release, and the build unpacks it and repacks it with our
-additions, blobs untouched.
+additions, blobs untouched. The images in our releases therefore do carry
+the blobs, exactly the files the port ships, not modified in any way.
 
 ### The device tree
 
@@ -192,6 +193,84 @@ From those inputs the generator reproduces the shipped `.dtb` byte for byte.
 One quirk survives from the first version of the generator: the memory
 reservation `0..0x108000` is listed twice. It is harmless and it is what
 runs on the hardware, so it stays until someone has a reason to touch it.
+
+## Releases
+
+`.github/workflows/build.yml` runs the checks (scrub check, `bun test
+tools/`, the dts round trip, shellcheck) on every pull request. On a `v*`
+tag, or when started by hand, it also runs `./build.sh` on a stock
+`ubuntu-latest` runner, packs the result with `scripts/release.sh` and
+signs it. Tags get a GitHub release; manual runs only leave a workflow
+artifact. The same steps in a fresh Ubuntu 24.04 container, with nothing
+cached, took a bit under four minutes on our build box, most of it apt and
+downloads. Downloads and host tools are cached between runs.
+
+To cut a release: add a `## vX.Y.Z` section to `CHANGELOG.md`, commit, tag
+`vX.Y.Z` and push the tag. A tag without a changelog section, or without
+the signing key, fails instead of publishing something half-done. Tags with
+a `-` in them (`v0.2.0-rc1`) become prereleases.
+
+A release has these files:
+
+    bootfs-wr3600e.itb     kernel + initramfs (the port's, unchanged) + R82 device tree
+    rootfs-wr3600e.sq      the port's rootfs plus our additions
+    install-on-router.sh   the on-router installer
+    manifest.json          what an updater reads first
+    manifest.json.sig      usign signature of manifest.json
+    SHA256SUMS             for people
+
+`manifest.json` looks like this (sizes and hashes shortened):
+
+    {
+      "format": 1,
+      "name": "cudy-wr3600e",
+      "device": "Cudy WR3600E",
+      "board": "R82",
+      "dt_model": "Broadcom BCM96764/R82",
+      "version": "0.1.0",
+      "tag": "v0.1.0",
+      "built": "2026-12-08T19:00:00Z",
+      "min_cudywrd": "0.1.0",
+      "base": {
+        "repo": "https://github.com/nomorecoolnicknames/cudy-wr3600-openwrt",
+        "commit": "5f6668f84f6ab0e57275cb6283a896a7880979fc",
+        "release": "v2026-11-24-pre"
+      },
+      "source": { "repo": "https://github.com/ellerotta/cudy-wr3600e", "commit": "..." },
+      "bootfs_max": 3428352,
+      "files": [
+        { "name": "bootfs-wr3600e.itb", "role": "bootfs", "size": 3418852, "sha256": "d999..." },
+        { "name": "rootfs-wr3600e.sq", "role": "rootfs", "size": 24969216, "sha256": "..." },
+        { "name": "install-on-router.sh", "role": "installer", "size": 8201, "sha256": "848d..." }
+      ],
+      "changelog": "First public build. ..."
+    }
+
+`version` is also what the image itself reports in `/etc/cudy-release`
+(`version=0.1.0`); the release script refuses to pack an image built with a
+different `VER`. `built` is the commit time, so rebuilding a tag gives the
+same manifest. `format` changes only when an updater would have to read the
+file differently, and `min_cudywrd` is the oldest updater that may install
+the release.
+
+The signature is OpenWrt's usign format, so the router can check it with
+the `usign` it already has:
+
+    usign -V -m manifest.json -p ota.pub -x manifest.json.sig
+
+The public key is `keys/ota.pub`, fingerprint `8b32087e101bbdc0`. An
+updater should take the key from its own install, not from the release it
+is checking, verify the manifest before anything else, and then check each
+download against the manifest's size and sha256. The secret key is not in
+this repository; the workflow reads it from the `OTA_SIGNING_KEY` secret,
+and `scripts/release.sh` checks that the signature it made verifies with
+`keys/ota.pub` before anything is uploaded.
+
+The kernel and the rest of the port's binaries inside the images are the
+port's release files, unmodified. Their source is the upstream repository
+and the source tarball attached to its v2026-11-24-pre release; the source
+for everything we added is this repository at the tag. Every release says
+so in its notes.
 
 ## Changes to the port's scripts
 
@@ -249,6 +328,7 @@ router, and TypeScript for bun:
   `bun test tools/` runs its tests against a fake router.
 - `tools/mk-r82-dtb.ts` generates the device tree.
 - `tools/r82-build.ts` does the ELF and FIT checks of the repack build.
+- `tools/mk-manifest.ts` writes `manifest.json` for a release.
 
 The upstream port still carries Python of its own, which we leave alone:
 `tools/erom_decode.py`, `tools/modpvfix.py`, `tools/module_header_fix.py`,
@@ -257,12 +337,14 @@ in `tools/build_release.sh`. None of it runs in our build.
 
 ## Layout
 
-    patches/   4 patches against the port at 5f6668f, applied in order
-    dts/       the R82 device tree, source and compiled
-    files/     init scripts that go into the rootfs as they are
-    tools/     cudy-install.ts (+ tests), mk-r82-dtb.ts, r82-build.ts
-    build.sh   fetch, prepare, tools, images
-    scripts/   scrub-check.sh, run before every push
+    patches/    4 patches against the port at 5f6668f, applied in order
+    dts/        the R82 device tree, source and compiled
+    files/      init scripts that go into the rootfs as they are
+    tools/      cudy-install.ts, mk-r82-dtb.ts, r82-build.ts, mk-manifest.ts (+ tests)
+    build.sh    fetch, prepare, tools, images
+    scripts/    release.sh (pack and sign), scrub-check.sh (run before every push)
+    keys/       ota.pub, the release signing key
+    .github/    the build and release workflow
 
 ## Related
 
