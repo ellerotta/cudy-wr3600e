@@ -36,7 +36,7 @@ linux-$KVER.tar.xz 0d79ff359635e9f009f1e330deed5f3aefd8c452b80660bffdc504b877797
 $TC_NAME.tar.bz2 6d10f356811429f1bddc23a174932c35127ab6c6f3b738b768f0c29c3bf92f10 https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/$TC_NAME.tar.bz2
 xz-5.6.4.tar.gz 269e3f2e512cbd3314849982014dc199a7b2148cf5c91cedc6db629acdf5e09b https://github.com/tukaani-project/xz/releases/download/v5.6.4/xz-5.6.4.tar.gz
 squashfs-tools-4.6.1.tar.gz 9c4974e07c61547dae14af4ed1f358b7d04618ae194e54d6be72ee126f0d2f53 https://github.com/plougher/squashfs-tools/archive/refs/tags/4.6.1.tar.gz
-dtc-1.7.2.tar.gz 8f1486962f093f28a2f79f01c1fd82f144ef640ceabe555536d43362212ceb7c https://git.kernel.org/pub/scm/utils/dtc/dtc.git/snapshot/dtc-1.7.2.tar.gz
+dtc-1.7.2.tar.gz f200e5ebd7afd20d4b3804a3085af0870fcf3c194f8d7f0f6985cf8bbb4ac0f4 https://cdn.kernel.org/pub/software/utils/dtc/dtc-1.7.2.tar.gz
 "
 
 say() { printf '\n### %s\n' "$*"; }

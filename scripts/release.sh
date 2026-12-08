@@ -21,7 +21,7 @@ set -euo pipefail
 
 # Oldest cudywrd that understands this manifest format and these images.
 MIN_CUDYWRD=0.1.0
-USIGN_REPO=https://git.openwrt.org/project/usign.git
+USIGN_REPO=https://github.com/openwrt/usign.git
 USIGN_COMMIT=c4c72b1b07945ee192361dc751291a7c98d6adcd
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
