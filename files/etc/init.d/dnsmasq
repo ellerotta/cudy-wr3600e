@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+# Cudy WR3600 port: the LAN DHCP/DNS server is the dnsmasq that
+# /etc/init.d/wifi66 starts (the LAN bridge is not a netifd interface, so
+# OpenWrt's dnsmasq service cannot serve it). podkop and LuCI still call
+# "/etc/init.d/dnsmasq restart" after changing dhcp.@dnsmasq[0]; this shim
+# hands that to wifi66, which reads noresolv/server/cachesize from there.
+# Stop does nothing on purpose: it would take DHCP and DNS away from the LAN.
+# The original OpenWrt script is kept as /etc/dnsmasq.init.openwrt.
+START=19
+start() { /etc/init.d/wifi66 dns_restart; }
+stop() { :; }
+restart() { /etc/init.d/wifi66 dns_restart; }
+reload() { /etc/init.d/wifi66 dns_restart; }
