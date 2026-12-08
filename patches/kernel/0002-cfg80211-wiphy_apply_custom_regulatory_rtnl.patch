@@ -1,0 +1,82 @@
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Subject: [PATCH] cfg80211: wiphy_apply_custom_regulatory_rtnl()
+
+bcm_shim calls wiphy_apply_custom_regulatory_rtnl() when the blob sets a
+custom regulatory domain from inside an RTNL callback, where the plain
+function would take the RTNL a second time. Vanilla 6.6 has no such
+function and the port's sources do not carry the change, but the port's
+release cfg80211.ko exports it. This is the same thing written from that
+binary: the body moves into a helper that takes the RTNL only when the
+caller does not hold it, and the new export asserts that the caller does.
+
+diff -ruN a/include/net/cfg80211.h b/include/net/cfg80211.h
+--- a/include/net/cfg80211.h
++++ b/include/net/cfg80211.h
+@@ -6818,6 +6818,15 @@
+ 				   const struct ieee80211_regdomain *regd);
+ 
+ /**
++ * wiphy_apply_custom_regulatory_rtnl - wiphy_apply_custom_regulatory() for
++ *	a caller that already holds the RTNL
++ * @wiphy: the wireless device we want to process the regulatory domain on
++ * @regd: the custom regulatory domain to use for this wiphy
++ */
++void wiphy_apply_custom_regulatory_rtnl(struct wiphy *wiphy,
++					const struct ieee80211_regdomain *regd);
++
++/**
+  * freq_reg_info - get regulatory information for the given frequency
+  * @wiphy: the wiphy for which we want to process this rule for
+  * @center_freq: Frequency in KHz for which we want regulatory information for
+diff -ruN a/net/wireless/reg.c b/net/wireless/reg.c
+--- a/net/wireless/reg.c
++++ b/net/wireless/reg.c
+@@ -2601,8 +2601,9 @@
+ }
+ 
+ /* Used by drivers prior to wiphy registration */
+-void wiphy_apply_custom_regulatory(struct wiphy *wiphy,
+-				   const struct ieee80211_regdomain *regd)
++static void __wiphy_apply_custom_regulatory(struct wiphy *wiphy,
++					    const struct ieee80211_regdomain *regd,
++					    bool rtnl_held)
+ {
+ 	const struct ieee80211_regdomain *new_regd, *tmp;
+ 	enum nl80211_band band;
+@@ -2628,7 +2629,8 @@
+ 	if (IS_ERR(new_regd))
+ 		return;
+ 
+-	rtnl_lock();
++	if (!rtnl_held)
++		rtnl_lock();
+ 	wiphy_lock(wiphy);
+ 
+ 	tmp = get_wiphy_regdom(wiphy);
+@@ -2636,10 +2638,25 @@
+ 	rcu_free_regdom(tmp);
+ 
+ 	wiphy_unlock(wiphy);
+-	rtnl_unlock();
++	if (!rtnl_held)
++		rtnl_unlock();
++}
++
++void wiphy_apply_custom_regulatory(struct wiphy *wiphy,
++				   const struct ieee80211_regdomain *regd)
++{
++	__wiphy_apply_custom_regulatory(wiphy, regd, false);
+ }
+ EXPORT_SYMBOL(wiphy_apply_custom_regulatory);
+ 
++void wiphy_apply_custom_regulatory_rtnl(struct wiphy *wiphy,
++					const struct ieee80211_regdomain *regd)
++{
++	ASSERT_RTNL();
++	__wiphy_apply_custom_regulatory(wiphy, regd, true);
++}
++EXPORT_SYMBOL(wiphy_apply_custom_regulatory_rtnl);
++
+ static void reg_set_request_processed(void)
+ {
+ 	bool need_more_processing = false;

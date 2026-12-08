@@ -1,0 +1,605 @@
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Subject: [PATCH] BCM96764 port: the pre-patched kernel files
+
+The port's release kernel is not vanilla 6.6.93 plus bcm96764.patch and
+coherency-outer-shareable.patch alone. It is built from a tree that also
+carries the files in kernel/port/66-patched/: TEXT_OFFSET 0x108000 (U-Boot
+loads the kernel there), the machine file with its stage-marker channel,
+and the stage markers in head.S, head-common.S, setup.c, mmu.c and
+init/main.c. The release Image starts with the first of those markers.
+
+This is those files as a diff against vanilla 6.6.93 (it includes what
+coherency-outer-shareable.patch does). It applies to later 6.6.y with offsets.
+Apply bcm96764.patch first: it adds the Makefile entries.
+
+diff -ruN a/arch/arm/kernel/head-common.S b/arch/arm/kernel/head-common.S
+--- a/arch/arm/kernel/head-common.S
++++ b/arch/arm/kernel/head-common.S
+@@ -114,6 +114,13 @@
+ 	str	r8, [r2]			@ Save atags pointer
+ 	cmp	r3, #0
+ 	strne	r10, [r3]			@ Save control register values
++	@ BCM96764 marker 0x15: MMU on, via DEBUG_LL early section (0xfc8xxxxx -> 0xff8xxxxx)
++	movw	r5, #0x2628
++	movt	r5, #0xfc80
++	ldr	r6, [r5]
++	bic	r6, r6, #0xff000000
++	orr	r6, r6, #0x15000000
++	str	r6, [r5]
+ #ifdef CONFIG_KASAN
+ 	bl	kasan_early_init
+ #endif
+diff -ruN a/arch/arm/kernel/head.S b/arch/arm/kernel/head.S
+--- a/arch/arm/kernel/head.S
++++ b/arch/arm/kernel/head.S
+@@ -91,6 +91,13 @@
+ 
+ 	__HEAD
+ ENTRY(stext)
++	@ BCM96764 bring-up marker (MMU off): reset_reason[31:24] = 0x10
++	movw	r4, #0x2628
++	movt	r4, #0xff80
++	ldr	r5, [r4]
++	bic	r5, r5, #0xff000000
++	orr	r5, r5, #0x10000000
++	str	r5, [r4]
+  ARM_BE8(setend	be )			@ ensure we are in BE8 mode
+ 
+  THUMB(	badr	r9, 1f		)	@ Kernel is always entered in ARM.
+@@ -109,6 +116,12 @@
+ 	movs	r10, r5				@ invalid processor (r5=0)?
+  THUMB( it	eq )		@ force fixup-able long branch encoding
+ 	beq	__error_p			@ yes, error 'p'
++	movw	r6, #0x2628
++	movt	r6, #0xff80
++	ldr	r7, [r6]
++	bic	r7, r7, #0xff000000
++	orr	r7, r7, #0x11000000
++	str	r7, [r6]
+ 
+ #ifdef CONFIG_ARM_LPAE
+ 	mrc	p15, 0, r3, c0, c1, 4		@ read ID_MMFR0
+@@ -130,13 +143,31 @@
+ 	 * r8 = phys_offset, r9 = cpuid, r10 = procinfo
+ 	 */
+ 	bl	__vet_atags
++	movw	r6, #0x2628
++	movt	r6, #0xff80
++	ldr	r7, [r6]
++	bic	r7, r7, #0xff000000
++	orr	r7, r7, #0x12000000
++	str	r7, [r6]
+ #ifdef CONFIG_SMP_ON_UP
+ 	bl	__fixup_smp
+ #endif
+ #ifdef CONFIG_ARM_PATCH_PHYS_VIRT
+ 	bl	__fixup_pv_table
+ #endif
++	movw	r6, #0x2628
++	movt	r6, #0xff80
++	ldr	r7, [r6]
++	bic	r7, r7, #0xff000000
++	orr	r7, r7, #0x13000000
++	str	r7, [r6]
+ 	bl	__create_page_tables
++	movw	r6, #0x2628
++	movt	r6, #0xff80
++	ldr	r7, [r6]
++	bic	r7, r7, #0xff000000
++	orr	r7, r7, #0x14000000
++	str	r7, [r6]
+ 
+ 	/*
+ 	 * The following calls CPU specific code in a position independent
+diff -ruN a/arch/arm/kernel/setup.c b/arch/arm/kernel/setup.c
+--- a/arch/arm/kernel/setup.c
++++ b/arch/arm/kernel/setup.c
+@@ -1099,8 +1099,28 @@
+ 	.priority = 128,
+ };
+ 
++#ifdef CONFIG_ARCH_BCMBCA
++/* BCM96764 bring-up: stage marker in reset_reason[31:24], reachable before
++ * paging_init through the DEBUG_LL early section mapping (virt 0xfc8xxxxx). */
++static void __init bcm96764_early_mark(u8 stage)
++{
++	void __iomem *rr = (void __iomem *)0xfc802628UL;
++	u32 v = readl_relaxed(rr);
++
++	writel_relaxed((v & 0x00ffffffU) | ((u32)stage << 24), rr);
++}
++static void __init bcm96764_late_mark(u8 stage)
++{
++	bcm96764_early_mark(stage);	/* same virt: map_io re-mapped the periph section */
++}
++#else
++static inline void bcm96764_early_mark(u8 s) {}
++static inline void bcm96764_late_mark(u8 s) {}
++#endif
++
+ void __init setup_arch(char **cmdline_p)
+ {
++	bcm96764_early_mark(0x16);
+ 	const struct machine_desc *mdesc = NULL;
+ 	void *atags_vaddr = NULL;
+ 
+@@ -1108,6 +1128,7 @@
+ 		atags_vaddr = FDT_VIRT_BASE(__atags_pointer);
+ 
+ 	setup_processor();
++	bcm96764_early_mark(0x17);
+ 	if (atags_vaddr) {
+ 		mdesc = setup_machine_fdt(atags_vaddr);
+ 		if (mdesc)
+@@ -1138,10 +1159,12 @@
+ 	strscpy(cmd_line, boot_command_line, COMMAND_LINE_SIZE);
+ 	*cmdline_p = cmd_line;
+ 
++	bcm96764_early_mark(0x18);
+ 	early_fixmap_init();
+ 	early_ioremap_init();
+ 
+ 	parse_early_param();
++	bcm96764_early_mark(0x19);
+ 
+ #ifdef CONFIG_MMU
+ 	early_mm_init(mdesc);
+@@ -1160,7 +1183,9 @@
+ 
+ 	early_ioremap_reset();
+ 
++	bcm96764_early_mark(0x1A);
+ 	paging_init(mdesc);
++	bcm96764_late_mark(0x1B);
+ 	kasan_init();
+ 	request_standard_resources(mdesc);
+ 
+diff -ruN a/arch/arm/mach-bcm/bcm96764.c b/arch/arm/mach-bcm/bcm96764.c
+--- a/arch/arm/mach-bcm/bcm96764.c
++++ b/arch/arm/mach-bcm/bcm96764.c
+@@ -0,0 +1,236 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Minimal machine shim for Broadcom BCM6764 / BCM96764 (Cudy WR3600 V1)
++ * plus the no-UART "stage marker" channel.
++ *
++ * Marker channel: the bootstate "reset_reason" register (periph
++ * 0xff800000 + 0x2628) survives a SW reset; TPL/U-Boot/stock Linux only
++ * RMW bits [23:0], so bits [31:24] are ours. Stock Linux reads them back
++ * after the fallback boot via obs/bootmark.ko (/proc/bootmark).
++ *
++ * Safety: bits [7:0] must read LINUX_RUN|WATCHDOG (0x34) before any SW
++ * reset, otherwise TPL treats the image as crashed and re-selects it; bit 0
++ * (ACTIVATE) must be 0 or TPL boots the non-committed slot again.
++ *
++ * Ladder: 0x11 init_early, 0x12 arch_initcall, 0x13 late_initcall,
++ *         0x20.. userspace (/init via devmem), 0xEE panic.
++ */
++#include <linux/io.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/panic.h>
++#include <linux/panic_notifier.h>
++#include <linux/notifier.h>
++#include <linux/reboot.h>
++#include <linux/sizes.h>
++#include <linux/timer.h>
++#include <linux/jiffies.h>
++#include <asm/mach/arch.h>
++#include <asm/mach/map.h>
++
++#define BCM96764_RESET_REASON_PHYS	0xff802628UL
++#define BCM96764_MARK_MASK		0xff000000U
++#define BCM96764_STEADY_STATE		0x34U	/* LINUX_RUN | WATCHDOG */
++
++/* brcm,bcm6345-wdt @ periph+0x480, 50 MHz (stock DTB timeout-sec = 80).
++ * U-Boot never arms it; we arm it once so a hang in this kernel becomes a
++ * warm reset into the committed stock slot instead of a dead box. */
++#define BCM96764_WDT_PHYS		0xff800480UL
++#define BCM96764_WDT_HZ			50000000U
++#define BCM96764_WDT_SECS		80U
++#define WDT_VAL_REG			0x0
++#define WDT_CTL_REG			0x4
++#define WDT_CTL_START1			0xff00U
++#define WDT_CTL_START2			0x00ffU
++
++/* Static section mapping of the whole periph block (UART, WDT, bootstate).
++ * Same virtual address as the DEBUG_LL early section, so markers work from
++ * __enable_mmu onward; map_io re-creates it in devicemaps_init. */
++#define BCM96764_PERIPH_PHYS	0xff800000UL
++#define BCM96764_PERIPH_VIRT	0xfc800000UL
++#define PERIPH_VIRT(p)	((void __iomem *)(BCM96764_PERIPH_VIRT + ((p) - BCM96764_PERIPH_PHYS)))
++
++static struct map_desc bcm96764_io_desc[] __initdata = {
++	{
++		.virtual = BCM96764_PERIPH_VIRT,
++		.pfn = __phys_to_pfn(BCM96764_PERIPH_PHYS),
++		.length = SZ_1M,
++		.type = MT_DEVICE,
++	},
++};
++
++static void __init bcm96764_map_io(void)
++{
++	iotable_init(bcm96764_io_desc, ARRAY_SIZE(bcm96764_io_desc));
++}
++
++static void __iomem *bcm96764_rr = PERIPH_VIRT(BCM96764_RESET_REASON_PHYS);
++
++static void bcm96764_mark_io(void __iomem *rr, u8 stage)
++{
++	u32 v = readl_relaxed(rr);
++	int i;
++
++	v = (v & ~BCM96764_MARK_MASK) | ((u32)stage << 24);
++	for (i = 0; i < 16; i++) {
++		writel_relaxed(v, rr);
++		dsb(sy);
++		if (readl_relaxed(rr) == v)
++			break;
++	}
++}
++
++void bcm96764_mark(u8 stage)
++{
++	if (bcm96764_rr)
++		bcm96764_mark_io(bcm96764_rr, stage);
++}
++EXPORT_SYMBOL_GPL(bcm96764_mark);
++
++static void __init bcm96764_init_early(void)
++{
++	void __iomem *rr = bcm96764_rr;
++	void __iomem *wdt = PERIPH_VIRT(BCM96764_WDT_PHYS);
++	u32 v;
++
++	/* keep [23:8] (old reason / img id / failed count / bit22),
++	 * clear ACTIVATE, declare steady state so TPL never falls back to us */
++	v = (readl_relaxed(rr) & 0x00ffff00U) | BCM96764_STEADY_STATE;
++	writel_relaxed(v, rr);
++	dsb(sy);
++	bcm96764_mark_io(rr, 0x1C);
++
++	panic_timeout = 5;	/* panic -> SW reset -> stock slot, marker kept */
++
++	/* arm the hardware watchdog: hang -> reset -> stock slot, marker kept */
++	writel_relaxed(BCM96764_WDT_HZ * BCM96764_WDT_SECS, wdt + WDT_VAL_REG);
++	writel_relaxed(WDT_CTL_START1, wdt + WDT_CTL_REG);
++	writel_relaxed(WDT_CTL_START2, wdt + WDT_CTL_REG);
++	dsb(sy);
++}
++
++static int bcm96764_panic(struct notifier_block *nb, unsigned long ev, void *p)
++{
++	bcm96764_mark(0xEE);
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block bcm96764_panic_nb = {
++	.notifier_call = bcm96764_panic,
++	.priority = INT_MAX,
++};
++
++/* Keep the hardware watchdog fed while the kernel is alive. It was armed once
++ * in init_early and never restarted; the effective period turned out to be
++ * ~40 s (runs #60..#65 were cut mid-init), so re-arm it every 5 s. A hard
++ * hang still resets the box within one period. */
++static struct timer_list bcm96764_wdt_timer;
++
++/* Safety deadline: stop kicking after this many seconds after boot, so a
++ * userspace that came up but cannot be reached (no SSH) still falls back to
++ * the committed stock slot via the watchdog instead of needing a power cycle.
++ * Extend from userspace by writing seconds to /proc/bcm96764_wdt_kick_secs. */
++static unsigned long bcm96764_wdt_kick_secs = 600;
++
++static void bcm96764_wdt_kick(struct timer_list *t)
++{
++	void __iomem *wdt = PERIPH_VIRT(BCM96764_WDT_PHYS);
++
++	if (time_after(jiffies, INITIAL_JIFFIES + bcm96764_wdt_kick_secs * HZ)) {
++		pr_warn("bcm96764: watchdog kick deadline reached, letting the WDT reset\n");
++		return;
++	}
++
++	writel_relaxed(BCM96764_WDT_HZ * BCM96764_WDT_SECS, wdt + WDT_VAL_REG);
++	writel_relaxed(WDT_CTL_START1, wdt + WDT_CTL_REG);
++	writel_relaxed(WDT_CTL_START2, wdt + WDT_CTL_REG);
++	dsb(sy);
++	mod_timer(&bcm96764_wdt_timer, jiffies + 5 * HZ);
++}
++
++/* Reboot path. PSCI SYSTEM_RESET hangs this SoC (the ATF never resets it),
++ * and a shutdown hook of the vendor Wi-Fi blobs can block in
++ * device_shutdown() - which runs with interrupts enabled, so the kicker above
++ * would keep feeding the watchdog forever and the board would never reset.
++ * Arm the watchdog here, before device_shutdown(), and stop kicking: whatever
++ * happens next (hung hook, hung PSCI), the SoC resets within one period.
++ * The vendor sequence is stop -> VAL -> start. */
++static int bcm96764_reboot(struct notifier_block *nb, unsigned long action,
++			   void *data)
++{
++	void __iomem *wdt = PERIPH_VIRT(BCM96764_WDT_PHYS);
++
++	del_timer_sync(&bcm96764_wdt_timer);
++	writel_relaxed(0xee00, wdt + WDT_CTL_REG);
++	writel_relaxed(0x00ee, wdt + WDT_CTL_REG);
++	writel_relaxed(BCM96764_WDT_HZ * BCM96764_WDT_SECS, wdt + WDT_VAL_REG);
++	writel_relaxed(WDT_CTL_START1, wdt + WDT_CTL_REG);
++	writel_relaxed(WDT_CTL_START2, wdt + WDT_CTL_REG);
++	dsb(sy);
++	pr_emerg("bcm96764: WDT armed for reset (%u s), shutdown continues\n",
++		 BCM96764_WDT_SECS);
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block bcm96764_reboot_nb = {
++	.notifier_call = bcm96764_reboot,
++	.priority = INT_MAX,
++};
++
++#include <linux/proc_fs.h>
++#include <linux/uaccess.h>
++static ssize_t bcm96764_wdt_secs_write(struct file *f, const char __user *buf, size_t len, loff_t *off)
++{
++	char tmp[16];
++	unsigned long v;
++
++	if (len >= sizeof(tmp))
++		return -EINVAL;
++	if (copy_from_user(tmp, buf, len))
++		return -EFAULT;
++	tmp[len] = 0;
++	if (kstrtoul(tmp, 0, &v))
++		return -EINVAL;
++	bcm96764_wdt_kick_secs = v;
++	if (!timer_pending(&bcm96764_wdt_timer))
++		mod_timer(&bcm96764_wdt_timer, jiffies + HZ);
++	pr_info("bcm96764: watchdog kick deadline set to %lu s after boot\n", v);
++	return len;
++}
++static const struct proc_ops bcm96764_wdt_secs_ops = {
++	.proc_write = bcm96764_wdt_secs_write,
++};
++
++static int __init bcm96764_mark_arch_init(void)
++{
++	proc_create("bcm96764_wdt_kick_secs", 0200, NULL, &bcm96764_wdt_secs_ops);
++	atomic_notifier_chain_register(&panic_notifier_list, &bcm96764_panic_nb);
++	register_reboot_notifier(&bcm96764_reboot_nb);
++	timer_setup(&bcm96764_wdt_timer, bcm96764_wdt_kick, 0);
++	mod_timer(&bcm96764_wdt_timer, jiffies + 5 * HZ);
++	bcm96764_mark(0x1D);
++	pr_info("bcm96764: marker channel up, reset_reason=%08x\n",
++		readl_relaxed(bcm96764_rr));
++	return 0;
++}
++arch_initcall(bcm96764_mark_arch_init);
++
++static int __init bcm96764_mark_late_init(void)
++{
++	bcm96764_mark(0x1E);
++	return 0;
++}
++late_initcall_sync(bcm96764_mark_late_init);
++
++static const char *const bcm96764_dt_compat[] __initconst = {
++	"brcm,bcm96764",
++	NULL,
++};
++
++DT_MACHINE_START(BCM96764, "Broadcom BCM96764 (minimal bring-up)")
++	.l2c_aux_val	= 0,
++	.l2c_aux_mask	= ~0,
++	.dt_compat	= bcm96764_dt_compat,
++	.map_io		= bcm96764_map_io,
++	.init_early	= bcm96764_init_early,
++MACHINE_END
+diff -ruN a/arch/arm/mach-bcm/Kconfig b/arch/arm/mach-bcm/Kconfig
+--- a/arch/arm/mach-bcm/Kconfig
++++ b/arch/arm/mach-bcm/Kconfig
+@@ -225,6 +225,13 @@
+ 	  This enables support for Broadcom BCA ARM A7 broadband chipsets,
+ 	  including various DSL, PON and Wireless family of chips.
+ 
++config BCM96764_OUTER_COHERENCY
++	bool "BCM6764 outer-shareable coherent DMA memory attributes"
++	depends on ARCH_BCMBCA_CORTEXA7 && !ARM_LPAE
++	help
++	  Use the stock BCM6764 ARM memory attributes for coherent WLAN DMA.
++	  Requires matching UBUS master coherency setup. Experimental port option.
++
+ config ARCH_BCMBCA_CORTEXA9
+ 	bool "Cortex-A9 SoCS"
+ 	select ARM_ERRATA_754322
+diff -ruN a/arch/arm/Makefile b/arch/arm/Makefile
+--- a/arch/arm/Makefile
++++ b/arch/arm/Makefile
+@@ -154,6 +154,8 @@
+ textofs-y	:= 0x00008000
+ # RTD1195 has Boot ROM at start of address space
+ textofs-$(CONFIG_ARCH_REALTEK)  := 0x00108000
++# BCM6764 (Cudy WR3600): U-Boot loads the kernel at 0x108000, RAM starts at 0 (ATF below)
++textofs-$(CONFIG_ARCH_BCMBCA)   := 0x00108000
+ # SA1111 DMA bug: we don't want the kernel to live in precious DMA-able memory
+ ifeq ($(CONFIG_ARCH_SA1100),y)
+ textofs-$(CONFIG_SA1111) := 0x00208000
+diff -ruN a/arch/arm/mm/mmu.c b/arch/arm/mm/mmu.c
+--- a/arch/arm/mm/mmu.c
++++ b/arch/arm/mm/mmu.c
+@@ -1762,8 +1762,23 @@
+  * paging_init() sets up the page tables, initialises the zone memory
+  * maps, and sets up the zero page, bad page and bad page tables.
+  */
++
++#ifdef CONFIG_ARCH_BCMBCA
++/* BCM96764 bring-up: stage marker via the periph section mapping (DEBUG_LL
++ * early section before devicemaps_init, mdesc->map_io section after). */
++static void __init bcm96764_pi_mark(u8 stage)
++{
++	void __iomem *rr = (void __iomem *)0xfc802628UL;
++	u32 v = readl_relaxed(rr);
++
++	writel_relaxed((v & 0x00ffffffU) | ((u32)stage << 24), rr);
++}
++#else
++static inline void bcm96764_pi_mark(u8 s) {}
++#endif
+ void __init paging_init(const struct machine_desc *mdesc)
+ {
++	bcm96764_pi_mark(0x40);
+ 	void *zero_page;
+ 
+ #ifdef CONFIG_XIP_KERNEL
+@@ -1775,8 +1790,11 @@
+ 		 kernel_sec_start, kernel_sec_end);
+ 
+ 	prepare_page_table();
++	bcm96764_pi_mark(0x41);
+ 	map_lowmem();
++	bcm96764_pi_mark(0x42);
+ 	memblock_set_current_limit(arm_lowmem_limit);
++	bcm96764_pi_mark(0x43);
+ 	pr_debug("lowmem limit is %08llx\n", (long long)arm_lowmem_limit);
+ 	/*
+ 	 * After this point early_alloc(), i.e. the memblock allocator, can
+@@ -1784,10 +1802,15 @@
+ 	 */
+ 	map_kernel();
+ 	dma_contiguous_remap();
++	bcm96764_pi_mark(0x44);
+ 	early_fixmap_shutdown();
++	bcm96764_pi_mark(0x45);
+ 	devicemaps_init(mdesc);
++	bcm96764_pi_mark(0x46);
+ 	kmap_init();
++	bcm96764_pi_mark(0x47);
+ 	tcm_init();
++	bcm96764_pi_mark(0x48);
+ 
+ 	top_pmd = pmd_off_k(0xffff0000);
+ 
+@@ -1795,6 +1818,7 @@
+ 	zero_page = early_alloc(PAGE_SIZE);
+ 
+ 	bootmem_init();
++	bcm96764_pi_mark(0x49);
+ 
+ 	empty_zero_page = virt_to_page(zero_page);
+ 	__flush_dcache_folio(NULL, page_folio(empty_zero_page));
+diff -ruN a/arch/arm/mm/proc-v7-2level.S b/arch/arm/mm/proc-v7-2level.S
+--- a/arch/arm/mm/proc-v7-2level.S
++++ b/arch/arm/mm/proc-v7-2level.S
+@@ -17,11 +17,20 @@
+ #define TTB_IRGN_WB	((1 << 0) | (1 << 6))
+ 
+ /* PTWs cacheable, inner WB not shareable, outer WB not shareable */
++#ifdef CONFIG_BCM96764_OUTER_COHERENCY
++#define TTB_FLAGS_UP	TTB_IRGN_WB|TTB_S|TTB_RGN_OC_WB
++#define PMD_FLAGS_UP	PMD_SECT_WB|PMD_SECT_S
++#else
+ #define TTB_FLAGS_UP	TTB_IRGN_WB|TTB_RGN_OC_WB
+ #define PMD_FLAGS_UP	PMD_SECT_WB
++#endif
+ 
+ /* PTWs cacheable, inner WBWA shareable, outer WBWA not shareable */
++#ifdef CONFIG_BCM96764_OUTER_COHERENCY
++#define TTB_FLAGS_SMP	TTB_IRGN_WBWA|TTB_S|TTB_RGN_OC_WBWA
++#else
+ #define TTB_FLAGS_SMP	TTB_IRGN_WBWA|TTB_S|TTB_NOS|TTB_RGN_OC_WBWA
++#endif
+ #define PMD_FLAGS_SMP	PMD_SECT_WBWA|PMD_SECT_S
+ 
+ .arch armv7-a
+@@ -136,8 +145,15 @@
+ 	 *   NS1 = PRRR[19] = 1		- normal shareable property
+ 	 *   NOS = PRRR[24+n] = 1	- not outer shareable
+ 	 */
++/* BCM6764 stock CONFIG_BCM_GLB_COHERENCY attributes.
++ * Must pair with matching UBUS master coherency configuration. */
++#ifdef CONFIG_BCM96764_OUTER_COHERENCY
++.equ	PRRR,	0x000a81a8
++.equ	NMRR,	0x555540e0
++#else
+ .equ	PRRR,	0xff0a81a8
+ .equ	NMRR,	0x40e040e0
++#endif
+ 
+ 	/*
+ 	 * Macro for setting up the TTBRx and TTBCR registers.
+diff -ruN a/init/main.c b/init/main.c
+--- a/init/main.c
++++ b/init/main.c
+@@ -1431,6 +1431,13 @@
+ 	free_initmem_default(POISON_FREE_INITMEM);
+ }
+ 
++
++#ifdef CONFIG_ARCH_BCMBCA
++extern void bcm96764_mark(u8 stage);	/* arch/arm/mach-bcm/bcm96764.c */
++#define BCM96764_MARK(s) bcm96764_mark(s)
++#else
++#define BCM96764_MARK(s) do { } while (0)
++#endif
+ static int __ref kernel_init(void *unused)
+ {
+ 	int ret;
+@@ -1441,6 +1448,7 @@
+ 	wait_for_completion(&kthreadd_done);
+ 
+ 	kernel_init_freeable();
++	BCM96764_MARK(0x54);
+ 	/* need to finish all async __init code before freeing the memory */
+ 	async_synchronize_full();
+ 
+@@ -1450,7 +1458,9 @@
+ 	kgdb_free_init_mem();
+ 	exit_boot_config();
+ 	free_initmem();
++	BCM96764_MARK(0x55);
+ 	mark_readonly();
++	BCM96764_MARK(0x56);
+ 
+ 	/*
+ 	 * Kernel mappings are now finalized - update the userspace page-table
+@@ -1465,10 +1475,12 @@
+ 
+ 	do_sysctl_args();
+ 
++	BCM96764_MARK(0x57);
+ 	if (ramdisk_execute_command) {
+ 		ret = run_init_process(ramdisk_execute_command);
+ 		if (!ret)
+ 			return 0;
++		BCM96764_MARK(0x58);	/* exec of /init failed: ret in [23:16]? no room, see printk */
+ 		pr_err("Failed to execute %s (error %d)\n",
+ 		       ramdisk_execute_command, ret);
+ 	}
+@@ -1551,11 +1563,14 @@
+ 	page_alloc_init_late();
+ 
+ 	do_basic_setup();
++	BCM96764_MARK(0x50);
+ 
+ 	kunit_run_all_tests();
+ 
+ 	wait_for_initramfs();
++	BCM96764_MARK(0x51);
+ 	console_on_rootfs();
++	BCM96764_MARK(0x52);
+ 
+ 	/*
+ 	 * check if there is an early userspace init.  If yes, let it do all
+@@ -1563,6 +1578,7 @@
+ 	 */
+ 	if (init_eaccess(ramdisk_execute_command) != 0) {
+ 		ramdisk_execute_command = NULL;
++		BCM96764_MARK(0xEF);
+ 		prepare_namespace();
+ 	}
+ 
+@@ -1576,4 +1592,5 @@
+ 	 */
+ 
+ 	integrity_load_keys();
++	BCM96764_MARK(0x53);
+ }
