@@ -83,7 +83,7 @@ index 0000000..b416f8d
 +r82_log() { echo "cudy66: r82: $*" > /dev/kmsg 2>/dev/null; }
 +
 +r82_wired() {
-+	local M=/lib/modules/6.6.93 base mac last
++	local M=/lib/modules/$(uname -r) base mac last
 +
 +	case "$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)" in
 +	*BCM96764/R82*) ;;

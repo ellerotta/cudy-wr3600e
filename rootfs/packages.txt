@@ -1,0 +1,40 @@
+# Packages of the image, on top of the image builder's defaults for
+# armsr/armv7. Roughly what the 24.10 port image had, minus what does not
+# apply here. A leading "-" removes a default package.
+#
+# web interface
+luci
+luci-ssl
+luci-app-firewall
+luci-app-package-manager
+luci-proto-ppp
+luci-proto-ipv6
+luci-theme-material3
+# Wi-Fi: hostapd and the netifd scripts drive the Broadcom blob through the
+# shim's cfg80211; wpa_supplicant for a radio in station mode
+hostapd-basic-mbedtls
+wpa-supplicant-mbedtls
+wifi-scripts
+iw-full
+iwinfo
+rpcd-mod-iwinfo
+# cudywrd and its LuCI page
+cudywrd
+luci-app-cudywrd
+rpcd-mod-ucode
+ucode-mod-nl80211
+ucode-mod-rtnl
+ucode-mod-uloop
+# podkop and what it calls
+podkop
+luci-app-podkop
+sing-box
+nftables-json
+jq
+curl
+bind-dig
+coreutils-base64
+# stands in for the kmod-* packages, see kmod-provides.txt
+cudy-kmods
+# no FAT filesystems here, and no kernel for them anyway
+-kmod-fs-vfat

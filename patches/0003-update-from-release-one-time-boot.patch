@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 20:43:53 +0200
+Subject: [PATCH 3/3] update-from-release.sh: COMMIT=no boots the new slot once
+
+Arms the one-time boot from a running port the way the trial install
+does from stock: the running slot stays committed and bit 0 of the
+boot-state register (ACTIVATE) is set, so any reset after the trial
+returns to it. The port kernel has no /proc/bootstate, so the register
+is written with devmem; DEVMEM= names the command, for example a static
+busybox.
+---
+ tools/install/update-from-release.sh | 41 ++++++++++++++++++++++------
+ 1 file changed, 33 insertions(+), 8 deletions(-)
+
+diff --git a/tools/install/update-from-release.sh b/tools/install/update-from-release.sh
+index a9e1e9d..feb7bd1 100644
+--- a/tools/install/update-from-release.sh
++++ b/tools/install/update-from-release.sh
+@@ -22,7 +22,10 @@
+ #
+ # Variables: DRYRUN=1 (plan only), FORCE=1 (allow replacing a foreign rootfs),
+ #            REBOOT=no (do not reboot at the end), UBIWRITE=<path>,
+-#            META_DIR=<dir with meta-committed{1,2}.bin>
++#            META_DIR=<dir with meta-committed{1,2}.bin>,
++#            COMMIT=no (boot the new slot ONCE, see "One-time boot" below),
++#            DEVMEM=<command that reads and writes physical memory, for
++#            COMMIT=no; default "devmem", e.g. a static busybox: "/tmp/busybox devmem">
+ set -e
+ 
+ BOOTFS=${1:?usage: update-from-release.sh <bootfs.itb> <rootfs.sq>}
+@@ -30,6 +33,10 @@ ROOTFS=${2:?usage: update-from-release.sh <bootfs.itb> <rootfs.sq>}
+ DRYRUN=${DRYRUN:-0}
+ FORCE=${FORCE:-0}
+ REBOOT=${REBOOT:-yes}
++COMMIT=${COMMIT:-yes}
++DEVMEM=${DEVMEM:-devmem}
++# the boot-state register (reset_reason) the Broadcom TPL reads after a reset
++RESET_REASON=0xff802628
+ UBIWRITE=${UBIWRITE:-/usr/bin/ubiwrite}
+ META_DIR=${META_DIR:-/usr/share/cudy}
+ LEB=126976
+@@ -39,6 +46,12 @@ die() { echo "ERROR: $*" >&2; exit 1; }
+ 
+ [ -f "$BOOTFS" ] || die "no such file: $BOOTFS"
+ [ -f "$ROOTFS" ] || die "no such file: $ROOTFS"
++case "$COMMIT" in
++yes) ;;
++no) $DEVMEM $RESET_REASON 32 >/dev/null 2>&1 ||
++	die "COMMIT=no needs a working devmem to arm the one-time boot (DEVMEM=\"$DEVMEM\"); nothing was written" ;;
++*) die "COMMIT must be yes or no" ;;
++esac
+ 
+ # ---------------------------------------------------------------------------
+ # Which slot are we running from? The mounted squashfs is the only reliable
+@@ -92,7 +105,7 @@ rsha=$(sha256sum "$ROOTFS" | cut -c1-64)
+ say "bootfs $bsha ($bsize B), rootfs $rsha ($rsize B)"
+ 
+ if [ "$DRYRUN" = 1 ]; then
+-	say "DRYRUN: would write $BVOL and $RVOL, commit slot $TGT and reboot"
++	say "DRYRUN: would write $BVOL and $RVOL, $([ "$COMMIT" = no ] && echo "boot slot $TGT once" || echo "commit slot $TGT") and reboot"
+ 	exit 0
+ fi
+ 
+@@ -107,7 +120,7 @@ if [ "$UPD66_DETACHED" != 1 ]; then
+ 	LOG=${LOG:-/tmp/update-from-release.log}
+ 	setsid sh "$0" "$@" > "$LOG" 2>&1 &
+ 	say "update started in the background (log: $LOG)"
+-	say "the board commits slot $TGT and reboots when it finishes"
++	say "the board $([ "$COMMIT" = no ] && echo "arms a one-time boot of slot $TGT" || echo "commits slot $TGT") and reboots when it finishes"
+ 	exit 0
+ fi
+ 
+@@ -171,11 +184,23 @@ umount /tmp/upd66-mnt 2>/dev/null || true
+ [ -n "$v" ] || die "the rootfs in slot $TGT has no /etc/cudy-release"
+ say "rootfs mounts, reports version $v"
+ 
+-say "committing slot $TGT"
+-"$UBIWRITE" /dev/ubi0_1 "$META_DIR/meta-committed$TGT.bin" || die "metadata write failed"
+-"$UBIWRITE" /dev/ubi0_2 "$META_DIR/meta-committed$TGT.bin" || die "metadata write failed"
+-sync
+-say "slot $TGT is now the committed boot slot; the slot we ran from stays as the fallback"
++if [ "$COMMIT" = no ]; then
++	# One-time boot: slot $RUN stays COMMITTED and bit 0 of the boot-state
++	# register (ACTIVATE) is set. On the next reset the TPL boots the
++	# NON-committed slot once and clears the bit, so every reset after that
++	# returns to slot $RUN. The stock firmware does the same with
++	# "echo 1 > /proc/bootstate/reset_reason"; this kernel has no such
++	# file, so the register is written directly. If the reset does not
++	# honour the bit, the router simply comes back in slot $RUN.
++	$DEVMEM $RESET_REASON 32 1 || die "cannot write the boot-state register; slot $RUN stays the boot slot"
++	say "slot $TGT boots ONCE at the next reset; slot $RUN stays committed. Keep the new firmware with: cudy-trial-keep --yes"
++else
++	say "committing slot $TGT"
++	"$UBIWRITE" /dev/ubi0_1 "$META_DIR/meta-committed$TGT.bin" || die "metadata write failed"
++	"$UBIWRITE" /dev/ubi0_2 "$META_DIR/meta-committed$TGT.bin" || die "metadata write failed"
++	sync
++	say "slot $TGT is now the committed boot slot; the slot we ran from stays as the fallback"
++fi
+ 
+ if [ "$REBOOT" != no ]; then
+ 	say "rebooting"
+-- 
+2.56.1
+

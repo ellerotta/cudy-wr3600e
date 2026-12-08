@@ -1,0 +1,34 @@
+# The kmod-* names the cudy-kmods package provides, and the modules of our
+# kernel build (in /lib/modules/<version>) that stand in for them. OpenWrt's
+# own kmod packages are built for a different kernel and cannot load here,
+# so the image has none, and the kmods feed is gone from distfeeds.list:
+# "apk add kmod-<something>" that is not listed here fails with "no such
+# package" instead of installing modules that never load.
+#
+# A name belongs here only when its modules are in the image.
+kmod-nfnetlink        nfnetlink
+kmod-nf-conntrack     nf_conntrack nf_defrag_ipv4
+kmod-nf-conntrack6    nf_defrag_ipv6
+kmod-nf-nat           nf_nat
+kmod-nf-reject        nf_reject_ipv4
+kmod-nf-reject6       nf_reject_ipv6
+kmod-nf-flow          nf_flow_table nf_flow_table_inet
+kmod-nf-tproxy        nf_tproxy_ipv4 nf_tproxy_ipv6
+kmod-nf-socket        nf_socket_ipv4 nf_socket_ipv6
+kmod-nft-core         nf_tables nft_ct nft_limit nft_log nft_reject nft_reject_inet nft_reject_ipv4 nft_reject_ipv6
+kmod-nft-nat          nft_chain_nat nft_masq nft_nat nft_redir
+kmod-nft-fib          nft_fib nft_fib_ipv4
+kmod-nft-offload      nft_flow_offload
+kmod-nft-tproxy       nft_tproxy
+kmod-nft-socket       nft_socket
+kmod-nft-queue        nft_queue nfnetlink_queue
+kmod-ppp              ppp_generic slhc
+kmod-pppox            pppox
+kmod-pppoe            pppoe
+kmod-tun              tun
+kmod-slhc             slhc
+kmod-sched-cake       sch_cake
+kmod-tcp-bbr          tcp_bbr
+kmod-ipv6             ipv6
+kmod-cfg80211         cfg80211
+kmod-inet-diag        (built in: INET_DIAG, INET_TCP_DIAG)

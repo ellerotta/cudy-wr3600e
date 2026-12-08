@@ -9,6 +9,8 @@
 # bootfs loads split=1, eth1 appears and is bridged into the LAN automatically.
 START=18
 STOP=92
+# modules of the running kernel (the images moved on from 6.6.93)
+KV=$(uname -r)
 L() { echo "wifi66: $*" > /dev/kmsg; }
 EXTRA_COMMANDS="dns_restart"
 EXTRA_HELP="	dns_restart	Restart only the LAN DHCP/DNS server (dnsmasq), e.g. after podkop changed its upstream"
@@ -134,9 +136,9 @@ start() {
 		rm -f /etc/wl66-try/ARMED && sync && TRY=/etc/wl66-try
 		L "TRIAL BOOT with modules from $TRY: $(ls "$TRY" 2>/dev/null | tr '\n' ' ')"
 	fi
-	insmod /lib/modules/6.6.93/reboot6764.ko 2>/dev/null
+	insmod /lib/modules/$KV/reboot6764.ko 2>/dev/null
 	for m in enet6764 serdes6764 extsw6764 leds-bca-cled; do
-		insmod /lib/modules/6.6.93/$m.ko 2>/dev/null
+		insmod /lib/modules/$KV/$m.ko 2>/dev/null
 	done
 	# 802.3x flow control on the link between the SoC and the LAN switch (and
 	# on the WAN port).  Without it a window-sized TCP burst from a gigabit
@@ -157,7 +159,7 @@ start() {
 		 /proc/device-tree/sf2*/ports/port_sgmii1/status; do
 		[ -f "$f" ] || continue
 		[ "$(tr -d '\000' < "$f")" = "okay" ] || continue
-		insmod /lib/modules/6.6.93/cascade6764.ko 2>/dev/null
+		insmod /lib/modules/$KV/cascade6764.ko 2>/dev/null
 		break
 	done
 	for m in ipv6 nfnetlink nf_tables nf_conntrack nf_defrag_ipv4 nf_defrag_ipv6 \
@@ -166,12 +168,12 @@ start() {
 		 nft_fib nft_fib_ipv4 nft_log nft_reject nft_reject_ipv4 nft_reject_ipv6 \
 		 nft_reject_inet nft_limit tun sch_cake sch_fq_codel sch_htb tcp_bbr \
 		 llc stp bridge slhc ppp_generic pppox pppoe; do
-		insmod /lib/modules/6.6.93/$m.ko 2>/dev/null
+		insmod /lib/modules/$KV/$m.ko 2>/dev/null
 	done
-	insmod "$(kmod /lib/modules/6.6.93/cfg80211.ko)" 2>/dev/null
-	insmod /lib/modules/6.6.93/h30_ubus_all.ko port_mask=127 2>/dev/null
-	insmod /lib/modules/6.6.93/vpcie66.ko 2>/dev/null
-	insmod /lib/modules/6.6.93/h30_irqgate.ko 2>/dev/null
+	insmod "$(kmod /lib/modules/$KV/cfg80211.ko)" 2>/dev/null
+	insmod /lib/modules/$KV/h30_ubus_all.ko port_mask=127 2>/dev/null
+	insmod /lib/modules/$KV/vpcie66.ko 2>/dev/null
+	insmod /lib/modules/$KV/h30_irqgate.ko 2>/dev/null
 	# Base MAC for the radios: the blob derives wl0/wl1 from et0macaddr
 	# (+2/+3, the stock bdinfo convention); sysport put the factory base
 	# address on eth1 (LAN), so take it from there.
@@ -198,8 +200,8 @@ start() {
 	[ -n "$TRY" ] && [ -r "$TRY/bcm_shim.args" ] && shimargs=$(head -n1 "$TRY/bcm_shim.args")
 	[ -n "$shimargs" ] && L "trial boot: bcm_shim extra parameters: $shimargs"
 	# shellcheck disable=SC2086 # $shimargs is a list of name=value words
-	insmod "$(kmod /lib/modules/6.6.93/bcm_shim.ko)" xmit_handshake=1 et0macaddr="$base" $stamlo $shimargs 2>/dev/null
-	insmod /lib/modules/6.6.93/h30_bpm_live.ko enable=1 disable_xpm=1 2>/dev/null
+	insmod "$(kmod /lib/modules/$KV/bcm_shim.ko)" xmit_handshake=1 et0macaddr="$base" $stamlo $shimargs 2>/dev/null
+	insmod /lib/modules/$KV/h30_bpm_live.ko enable=1 disable_xpm=1 2>/dev/null
 	/usr/bin/insmodf "$(kmod /lib/modules/blobs/wlshared.ko)" 2>/dev/null
 	/usr/bin/insmodf "$(kmod /lib/modules/blobs/hnd.ko)" 2>/dev/null
 	/usr/bin/insmodf "$(kmod /lib/modules/blobs/wl.ko)" 2>/dev/null
