@@ -21,6 +21,10 @@ export const FILES = [
 	{ name: "bootfs-wr3600e.itb", role: "bootfs" },
 	{ name: "rootfs-wr3600e.sq", role: "rootfs" },
 	{ name: "install-on-router.sh", role: "installer" },
+	// updating a router that already runs the port: COMMIT=no needs a devmem,
+	// which the busybox of the initramfs has
+	{ name: "update-from-release.sh", role: "updater" },
+	{ name: "busybox-initramfs", role: "devmem" },
 ] as const;
 
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;

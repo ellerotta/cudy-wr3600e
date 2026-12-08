@@ -41,7 +41,9 @@ jobs:
           dtc -I dts -O dtb -q -o "$RUNNER_TEMP/r82.dtb" dts/fdt_96764SV1-66-R82.dts
           cmp "$RUNNER_TEMP/r82.dtb" dts/fdt_96764SV1-66-R82.dtb
       - name: Shell scripts
-        run: shellcheck -S warning build.sh scripts/*.sh
+        run: |
+          shellcheck -S warning build.sh scripts/*.sh
+          shellcheck -S warning -s sh -e SC3043 files/lib/preinit/80_mount_root files/sbin/jffs2reset
 
   build:
     needs: checks
@@ -61,16 +63,19 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends \
-            bc bison flex libssl-dev libelf-dev zlib1g-dev bzip2 xz-utils
-      # downloads (release images, kernel, toolchain, tool sources; ~450 MB)
-      # and the host tools built from them. build.sh pins every file by
-      # sha256, so its hash is the cache key.
+            bc bison flex libssl-dev libelf-dev zlib1g-dev bzip2 xz-utils zstd cpio kmod
+      # downloads (release images and sources, kernel, toolchain, image
+      # builder, packages; ~600 MB), the host tools and the unpacked image
+      # builder. build.sh pins every download by sha256, so its hash is the
+      # cache key. The image builder's own package downloads (OpenWrt's
+      # signed feed) are cached with it and refreshed by the builder.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             work/dl
             work/tools
-          key: build-${{ runner.os }}-${{ hashFiles('build.sh', 'scripts/release.sh') }}
+            work/imagebuilder
+          key: build-${{ runner.os }}-${{ hashFiles('build.sh', 'scripts/release.sh', 'rootfs/packages.txt') }}
       - name: Version
         id: ver
         run: echo "version=$(scripts/release.sh version "$TAG")" >> "$GITHUB_OUTPUT"

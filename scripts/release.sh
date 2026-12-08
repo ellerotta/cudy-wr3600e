@@ -6,7 +6,7 @@
 #   scripts/release.sh pack [TAG]      fill $WORK/release from $WORK/out
 #
 # pack writes bootfs-wr3600e.itb, rootfs-wr3600e.sq, install-on-router.sh,
-# manifest.json, manifest.json.sig and SHA256SUMS to $WORK/release, and the
+# update-from-release.sh, busybox-initramfs, manifest.json, manifest.json.sig and SHA256SUMS to $WORK/release, and the
 # release notes to $WORK/release-notes.md.
 #
 # The image has to be built with VER set to the same version (build.sh passes
@@ -55,7 +55,7 @@ pack() { # [tag]
 	local tag=${1:-} ver f inside
 	ver=$(version "$tag")
 	[ -z "$tag" ] || [ -n "${OTA_SIGNING_KEY_FILE:-}" ] || die "a tagged release must be signed: set OTA_SIGNING_KEY_FILE"
-	for f in bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh; do
+	for f in bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh update-from-release.sh busybox-initramfs; do
 		[ -f "$OUT/$f" ] || die "$OUT/$f missing; run ./build.sh first"
 	done
 	inside=$("$WORK/tools/local/bin/unsquashfs" -cat "$OUT/rootfs-wr3600e.sq" etc/cudy-release | sed -n 's/^version=//p')
@@ -63,7 +63,8 @@ pack() { # [tag]
 
 	rm -rf "$REL"
 	mkdir -p "$REL"
-	cp "$OUT/bootfs-wr3600e.itb" "$OUT/rootfs-wr3600e.sq" "$OUT/install-on-router.sh" "$REL/"
+	cp "$OUT/bootfs-wr3600e.itb" "$OUT/rootfs-wr3600e.sq" "$OUT/install-on-router.sh" \
+		"$OUT/update-from-release.sh" "$OUT/busybox-initramfs" "$REL/"
 	bun "$HERE/tools/mk-manifest.ts" "$REL" --version "$ver" ${tag:+--tag "$tag"} \
 		--source-commit "$(git -C "$HERE" rev-parse HEAD)" \
 		--built "$(TZ=UTC0 git -C "$HERE" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD)" \
@@ -76,7 +77,8 @@ pack() { # [tag]
 	else
 		echo "not signed (no OTA_SIGNING_KEY_FILE)"
 	fi
-	(cd "$REL" && sha256sum bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh manifest.json > SHA256SUMS)
+	(cd "$REL" && sha256sum bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh \
+		update-from-release.sh busybox-initramfs manifest.json > SHA256SUMS)
 
 	{
 		bun -e "console.log((await Bun.file('$REL/manifest.json').json()).changelog)"
@@ -92,12 +94,17 @@ use the port's LuCI updater or \`cudy-update install\` on a WR3600E.
 usign (\`manifest.json.sig\`, key \`keys/ota.pub\`, fingerprint
 $(usign -F -p "$OTA_PUBKEY")).
 
-The kernel and initramfs in the bootfs, and the Wi-Fi shim and the
-proprietary Broadcom Wi-Fi blobs (wl.ko, hnd.ko, wlshared.ko) in the rootfs,
-are the upstream port's release files from
-$(sed -n 's#^REL_URL=.*/download/##p' "$HERE/build.sh"), unmodified. Source
-for the open parts: the upstream repository and the source tarball in that
-release. Source for everything we added: this repository at the tag.
+OpenWrt $(sed -n 's/^OWRT=//p' "$HERE/build.sh") userspace on Linux $(sed -n 's/^KVER=//p' "$HERE/build.sh"). Not the latest 6.6.y
+on purpose: 6.6.140 and 6.6.142 change struct device, which the stock
+Wi-Fi blob reads at fixed offsets through the shim (see "Kernel" in
+README.md).
+
+The kernel, the drivers and the Wi-Fi shim are built from the upstream
+port's source tarball in
+$(sed -n 's#^REL_URL=.*/download/##p' "$HERE/build.sh") plus patches/kernel/ of this repository. The
+proprietary Broadcom Wi-Fi blobs (wl.ko, hnd.ko, wlshared.ko), the static
+tools and the initramfs busybox are the port's release files, unmodified.
+Source for everything we added: this repository at the tag.
 EOF
 	} > "$WORK/release-notes.md"
 	echo "release files in $REL:"

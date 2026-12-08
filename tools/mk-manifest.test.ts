@@ -32,6 +32,8 @@ function release(bootfs: Uint8Array | string) {
 	writeFileSync(join(d, "bootfs-wr3600e.itb"), bootfs);
 	writeFileSync(join(d, "rootfs-wr3600e.sq"), Buffer.alloc(1000, 1));
 	writeFileSync(join(d, "install-on-router.sh"), "#!/bin/sh\n");
+	writeFileSync(join(d, "update-from-release.sh"), "#!/bin/sh\n");
+	writeFileSync(join(d, "busybox-initramfs"), Buffer.alloc(16, 2));
 	return d;
 }
 const base = {
@@ -61,7 +63,9 @@ describe("manifest", () => {
 		expect(m.base.commit).toMatch(/^[0-9a-f]{40}$/);
 		expect(buildSh).toContain(`PORT_COMMIT=${m.base.commit}`);
 		expect(m.base.release).toBe("v2026-11-24-pre");
-		expect(m.files.map((f) => f.name)).toEqual(["bootfs-wr3600e.itb", "rootfs-wr3600e.sq", "install-on-router.sh"]);
+		expect(m.files.map((f) => f.name)).toEqual([
+			"bootfs-wr3600e.itb", "rootfs-wr3600e.sq", "install-on-router.sh", "update-from-release.sh", "busybox-initramfs",
+		]);
 		const rootfs = m.files[1];
 		expect(rootfs.size).toBe(1000);
 		expect(rootfs.sha256).toBe(createHash("sha256").update(Buffer.alloc(1000, 1)).digest("hex"));
