@@ -115,6 +115,38 @@ To drop it, just reboot. Stock comes back, on factory defaults.
   settings survive it, so copy your configuration off first:
   `scp -O -r root@192.168.10.1:/etc/config .`
 
+## Updating a router that already runs the port
+
+From v0.1.0 (24.10) to v0.2.0 (25.12), or between any two builds, without
+going back to stock. The router writes the slot it is not running from,
+which on a first update is where stock lives: stock is gone after this, and
+the way back to it is Cudy's TFTP recovery (see the README).
+
+Copy the release files (or `work/out`) to the router and look first:
+
+    scp -O bootfs-wr3600e.itb rootfs-wr3600e.sq update-from-release.sh busybox-initramfs \
+        root@192.168.10.1:/tmp/
+    ssh root@192.168.10.1 'chmod 0755 /tmp/busybox-initramfs && DRYRUN=1 FORCE=1 COMMIT=no \
+        DEVMEM="/tmp/busybox-initramfs devmem" sh /tmp/update-from-release.sh \
+        /tmp/bootfs-wr3600e.itb /tmp/rootfs-wr3600e.sq'
+
+Then the trial, the same line without `DRYRUN=1`. `FORCE=1` is what allows
+replacing stock, `COMMIT=no` leaves the running slot committed and sets the
+loader's one-time boot flag (that is what the busybox is for: the port's
+own busybox has no `devmem`). The update runs in the background, logs to
+`/tmp/update-from-release.log` and reboots when it is done, a few minutes
+later.
+
+If the new build comes up, it says so (`cat /tmp/cudy-trial`), and
+`cudy keep` (or `cudy-trial-keep --yes`) makes it permanent. Any reboot
+before that returns to the old build. If the router comes back in the old
+build right away, the reset did not honour the one-time flag; nothing else
+has changed, and `/tmp/update-from-release.log` of the next run is the
+place to look.
+
+After keeping it, `cudy-update to-stock --force` switches back to the old
+build in the other slot.
+
 ## Without the host installer
 
 If you already have a root shell on stock (port 2222 after `--ssh-only`),

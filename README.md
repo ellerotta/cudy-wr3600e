@@ -1,15 +1,22 @@
-# Linux 6.6 / OpenWrt 24.10 on the Cudy WR3600E
+# OpenWrt 25.12 on the Cudy WR3600E
 
 This is the WR3600E add-on for
 [nomorecoolnicknames/cudy-wr3600-openwrt](https://github.com/nomorecoolnicknames/cudy-wr3600-openwrt),
-the community port of Linux 6.6.93 and OpenWrt 24.10.2 to the Cudy WR3600.
-That port only knows the WR3600. We have a WR3600E, so we taught it the
-other board. Everything here is a set of patches and a few files on top of
-the port at release v2026-11-24-pre (commit `5f6668f`), not a fork.
+the community port of Linux 6.6 and OpenWrt to the Cudy WR3600. That port
+only knows the WR3600. We have a WR3600E, so we taught it the other board.
 
-It has been running on our own WR3600E V1.0 since 2026-12-08 as the main
-home router: PPPoE WAN, both radios, LuCI and podkop. One unit is not a
-fleet, so read the warnings below before you flash anything.
+v0.1.0 was a repack of the port's v2026-11-24-pre release (OpenWrt 24.10.2,
+Linux 6.6.93). From v0.2.0 on the images are a full build: OpenWrt 25.12.6
+userspace from OpenWrt's own image builder, and the port's kernel, Ethernet
+drivers and Wi-Fi shim rebuilt from the port's release sources as Linux
+6.6.139 with a faster configuration. The Broadcom Wi-Fi blob is still the
+stock one, untouched. Everything here is patches, files and a build script
+on top of the port, not a fork.
+
+v0.1.0 has been running on our own WR3600E V1.0 since 2026-12-08 as the main
+home router: PPPoE WAN, both radios, LuCI and podkop. v0.2.0 is built and
+checked, but at the time of writing it has not booted on hardware yet. One
+unit is not a fleet, so read the warnings below before you flash anything.
 
 ## WR3600 vs WR3600E
 
@@ -134,36 +141,48 @@ If you don't, reboot and you are back on stock.
 
 ## Building
 
-On a Linux box with git, curl, make, a C compiler and
-[bun](https://bun.sh):
+On a Linux box with git, curl, make, a C compiler, bc, bison, flex, the
+libelf and openssl headers, zstd, cpio, modinfo and [bun](https://bun.sh):
 
     ./build.sh
 
-It runs four steps, each of which you can run on its own:
+It runs seven steps, each of which you can run on its own:
 
-1. `fetch`: the port's release images, Linux 6.6.93, Bootlin's
-   armv7-eabihf glibc toolchain (stable-2021.11-1) and the sources of xz,
-   squashfs-tools and dtc into `work/dl`. Every file is sha256-pinned.
-2. `prepare`: clone the port at `5f6668f`, apply `patches/` with
-   `git apply`, and copy `dts/`, `tools/` and `files/` into the tree.
-3. `tools`: build the host tools, unpack the toolchain and prepare the
-   kernel tree with the port's patches and release config.
-4. `images`: run the port's `tools/build_r82_from_release.sh` (added by
-   patch 0003).
+1. `fetch`: the port's release images and source tarball, Linux 6.6.139,
+   Bootlin's armv7-eabihf toolchain (stable-2021.11-1), the OpenWrt 25.12.6
+   armsr/armv7 image builder, podkop 0.7.24, luci-theme-material3, and the
+   sources of xz, squashfs-tools and dtc into `work/dl`. Every file is
+   sha256-pinned.
+2. `prepare`: clone the port at `5f6668f` and apply `patches/`; unpack the
+   port's release source tarball; clone cudywrd at its pinned commit.
+3. `tools`: build the host tools, unpack the toolchain and the image builder.
+4. `kernel`: Linux 6.6.139 with the port's `bcm96764.patch` and
+   `patches/kernel/`, configured from `kernel/config-6.6.139-wr3600e`. The
+   layout probe (see "Kernel") runs first; then vmlinux and the in-tree
+   modules.
+5. `modules`: the port's Ethernet, LED, reboot and virtual-PCI drivers, the
+   `h30_*` helpers, `bcm_shim` and `r82wan`, out of tree.
+6. `rootfs`: OpenWrt 25.12.6 from the image builder with the packages in
+   `rootfs/packages.txt`, then our modules, the blobs, the port's files and
+   ours.
+7. `images`: the initramfs, the kernel Image with it, the bootfs FIT (the
+   port's release FIT as a template, with our kernel and the R82 device
+   tree), the rootfs squashfs, and the installer files.
 
-The result lands in `work/out`: `bootfs-wr3600e.itb`,
-`rootfs-wr3600e.sq`, the two installers and `SHA256SUMS`. Timestamps come
-from `SOURCE_DATE_EPOCH` and every tool version is pinned; the build that
-produced the image on our router gave the same bytes twice in a row.
+The result lands in `work/out`: `bootfs-wr3600e.itb`, `rootfs-wr3600e.sq`,
+`install-on-router.sh`, `update-from-release.sh`, `busybox-initramfs`,
+`packages.manifest` (the exact OpenWrt package versions) and `SHA256SUMS`.
 
-This is a repack, not a full source build. The release kernel, initramfs,
-Wi-Fi shim and blobs are reused byte for byte; the script checks the
-release hashes and that the FIT kernel image is unchanged. Only two things
-are new: the FIT's device tree is swapped for the R82 one, and `r82wan.ko`
-is compiled against the release config with the release kernel's symbol
-CRCs, so it loads into the release kernel with plain insmod. The port's own
-`tools/build_release.sh` also learns to build an R82 FIT, but it needs the
-port author's private build trees, so we have not run it.
+The drivers and the shim come from the port's release source tarball, not
+from its git tree: the release binaries were built from the tarball, and
+the published tree is older in places (the enet driver, parts of the shim).
+We checked the result: built from that tree as 6.6.93 with the release
+config, all 48 in-tree modules of the release match ours function by
+function, `cfg80211.ko` included.
+
+Timestamps come from the commit time (`SOURCE_DATE_EPOCH`). The OpenWrt
+packages are whatever the 25.12 feed serves on the day; `packages.manifest`
+records them.
 
 ### Broadcom binaries
 
@@ -172,9 +191,12 @@ firmware. The Wi-Fi driver is Broadcom's proprietary 4.19 blob from Cudy's
 stock firmware, which the port runs through its `bcm_shim` compatibility
 layer. The port's published release `rootfs.sq` already contains it under
 `/lib/modules/blobs/`. `build.sh fetch` downloads that rootfs from the
-port's GitHub release, and the build unpacks it and repacks it with our
-additions, blobs untouched. The images in our releases therefore do carry
-the blobs, exactly the files the port ships, not modified in any way.
+port's GitHub release, and the build copies the blobs out of it into the
+new rootfs, untouched, together with the port's static tools (`insmodf`,
+`ubiwrite`, `ubimkvol`, `wl66ctl`) and slot metadata files. The initramfs
+keeps the port's static busybox from its release bootfs. The images in our
+releases therefore do carry the blobs, exactly the files the port ships,
+not modified in any way.
 
 ### The device tree
 
@@ -212,9 +234,11 @@ a `-` in them (`v0.2.0-rc1`) become prereleases.
 
 A release has these files:
 
-    bootfs-wr3600e.itb     kernel + initramfs (the port's, unchanged) + R82 device tree
-    rootfs-wr3600e.sq      the port's rootfs plus our additions
-    install-on-router.sh   the on-router installer
+    bootfs-wr3600e.itb     kernel + initramfs + R82 device tree
+    rootfs-wr3600e.sq      OpenWrt 25.12 rootfs with the port's drivers and our additions
+    install-on-router.sh   the on-router installer (from stock firmware)
+    update-from-release.sh the in-place updater (from a router that runs the port)
+    busybox-initramfs      static busybox, the devmem update-from-release.sh needs for a trial
     manifest.json          what an updater reads first
     manifest.json.sig      usign signature of manifest.json
     SHA256SUMS             for people
@@ -266,55 +290,139 @@ this repository; the workflow reads it from the `OTA_SIGNING_KEY` secret,
 and `scripts/release.sh` checks that the signature it made verifies with
 `keys/ota.pub` before anything is uploaded.
 
-The kernel and the rest of the port's binaries inside the images are the
-port's release files, unmodified. Their source is the upstream repository
-and the source tarball attached to its v2026-11-24-pre release; the source
-for everything we added is this repository at the tag. Every release says
-so in its notes.
+The kernel, the drivers and the shim are built from the upstream source
+tarball attached to its v2026-11-24-pre release plus `patches/kernel/`.
+The Wi-Fi blobs, the static tools and the initramfs busybox are the port's
+release files, unmodified. The source for everything we added is this
+repository at the tag. Every release says so in its notes.
+
+## Kernel
+
+### Why 6.6.139 and not the latest 6.6.y
+
+The Broadcom blob was built against Linux 4.19. Through the shim it reads
+a few native kernel structures at fixed offsets: the `struct device` inside
+the radios' `pci_dev`, `struct wiphy` and `struct wireless_dev`. The shim
+asserts those offsets at compile time instead of translating them.
+
+Two 6.6.y stable releases move them. 6.6.140 appends a flags bitmap to
+`struct device`, so every structure that embeds one grows and `wiphy`'s
+later fields shift. 6.6.142 adds `driver_override` in front of
+`struct device`'s mutex, which moves `coherent_dma_mask` from 368 to 376.
+The shim does not build on either. 6.6.139 is the newest 6.6.y where all of
+its layout checks pass, so that is where the images stay until the shim
+learns the new layouts.
+
+`kernel/layout-probe/` repeats those checks as a tiny module. The build
+compiles it before anything else, so a kernel bump or config change that
+moves one of the structures stops the build with the field named. We
+checked each change below against it; turning off `SUSPEND` fails it
+(`dev_pm_info` sits inside `struct device`), so that stays on.
+
+### The configuration
+
+`kernel/config-6.6.139-wr3600e` is the port's release config with these
+changes:
+
+- `HZ=1000` instead of 100, see the next section;
+- `PREEMPT_VOLUNTARY` instead of `PREEMPT_NONE`. Full preemption is out:
+  the shim exports its own `preempt_schedule` and relies on `rcu_read_lock`
+  being inline, which `PREEMPT` (and with it `PREEMPT_RCU`) would change;
+- `HIGH_RES_TIMERS` and `NO_HZ_IDLE`;
+- `NETFILTER_INGRESS`, `NF_FLOW_TABLE`, `NF_FLOW_TABLE_INET` and
+  `NFT_FLOW_OFFLOAD`, for nft flow offload;
+- no `VT`, `IO_URING` or `SWAP`, to make room in the bootfs.
+
+Two patches go on top of the port's `bcm96764.patch`. The port's release
+kernel also carries the files in its `kernel/port/66-patched/` (the load
+address 0x108000 and the boot stage markers), which its two published
+patches do not cover; `patches/kernel/0001` is those files as a diff. And
+the shim calls `wiphy_apply_custom_regulatory_rtnl()`, which vanilla 6.6
+does not have and the port's sources do not contain, though its release
+`cfg80211.ko` exports it; `patches/kernel/0002` writes it again from that
+binary.
+
+### HZ=1000, and why it may matter
+
+The port ran `HZ=100`. The blob was built for `HZ=1000`: `wl.ko` calls
+`schedule_timeout_interruptible(4000)` with a literal 4000 in the code,
+which is `msecs_to_jiffies(4000)` folded at compile time on a 1000 Hz
+kernel, four seconds. On the port's 100 Hz kernel that same wait lasts 40
+seconds, and every other timeout the blob computed from `HZ` at compile
+time runs ten times too long. The conversions it calls at run time
+(`__msecs_to_jiffies`, `jiffies_to_msecs`) were always right. If Wi-Fi
+latency on v0.2.0 is lower than on v0.1.0, this is the first place to look.
+
+## Packages, kernel modules and apk
+
+OpenWrt 25.12 uses apk instead of opkg. OpenWrt's kmod packages are built
+for its own 6.12 kernel and cannot load into ours, so the image has none.
+Every module comes from our kernel build in `/lib/modules/6.6.139`, as on
+the port before, and `cudywrd` loads what the board needs at boot. A small
+local package, `cudy-kmods`, provides the kmod names that other packages
+depend on (`rootfs/kmod-provides.txt` says which module stands in for
+which). The kmods feed is removed from
+`/etc/apk/repositories.d/distfeeds.list`, so `apk add kmod-something` that
+is not covered fails with "no such package" instead of installing modules
+that never load. A kernel feature we did not build needs a new image.
+
+Everything else installs from OpenWrt's 25.12 feed as usual. podkop,
+luci-app-podkop, luci-theme-material3 and cudywrd are in the image.
+
+## Settings across the two slots
+
+Both slots share one settings volume (`cudy66_data`), and during an update
+they can run different OpenWrt series, 24.10 in one and 25.12 in the
+other. A 25.12 root under a 24.10 upper directory would mix old packages,
+old init scripts and the opkg database into the new system, and whatever
+25.12 wrote would leak back into the fallback slot.
+
+So from v0.2.0 on `/lib/preinit/80_mount_root` gives each series its own
+upper directory: 25.12 uses `/overlay/upper-25.12`, 24.10 keeps
+`/overlay/upper`. On the first 25.12 boot the new directory is seeded once
+with settings copied from the old one and nothing else:
+
+- `/etc/config` (network, wireless, dhcp with its static leases, system,
+  podkop, sing-box, cudywrd, wifi66, luci, uhttpd, dropbear and the rest);
+- `/etc/dropbear` (host keys, authorized_keys) and `/root/.ssh`;
+- `/etc/sing-box`, `/etc/crontabs`, `/etc/sysupgrade.conf`,
+  `/etc/luci-uploads`;
+- the root password: the hash is put into 25.12's own `/etc/shadow`, not
+  the old file, because 25.12 packages bring system users of their own.
+
+Then 25.12's `uci-defaults` run over those settings, as after a normal
+sysupgrade. The 24.10 directory is never touched, so booting the other slot
+finds everything where it was. A factory reset (`firstboot`) empties only
+the running series' directory.
 
 ## Changes to the port's scripts
 
-`files/` holds three init scripts that go into the image as they are:
-
-- `etc/init.d/wifi66` is the port's release script with a few fixes. The LAN
-  address is no longer hardcoded: `uci set wifi66.settings.lan=192.168.1.1;
-  uci commit wifi66; reboot` moves the router, DHCP range, gateway, DNS and
-  NAT rules to that /24 (default 192.168.10.1). Static leases from LuCI work
-  now. The LAN dnsmasq follows podkop's settings (`noresolv`, `server`,
-  `cachesize` in `dhcp.@dnsmasq[0]`), so podkop's domain lists reach
-  sing-box; before this they silently didn't. `wifi66 dns_restart`
-  restarts only dnsmasq. And two busybox gotchas: `sleep 0.1` is rejected,
-  and `pgrep dnsmasq` also matched (and killed) the init script that called
-  it.
-- `etc/init.d/dnsmasq` replaces OpenWrt's dnsmasq init script with a shim.
-  The port runs its own LAN dnsmasq from wifi66, and OpenWrt's service is
-  disabled, but podkop and LuCI still call `/etc/init.d/dnsmasq restart`.
-  The shim hands that to `wifi66 dns_restart`. The original script stays in
-  the image as `/etc/dnsmasq.init.openwrt`.
-- `etc/init.d/netspread`, see below.
-
-The build also drops the release crontab's `podkop sota_*` lines. Those
-commands no longer exist in podkop.
+- `cudywrd` ([ellerotta/cudywrd](https://github.com/ellerotta/cudywrd))
+  brings the board up now: Wi-Fi driver, LAN bridge, firewall, LAN dnsmasq,
+  the core and IRQ tuning, and the `cudy` command and LuCI page. The port's
+  `wifi66` (with our LAN, DNS and static lease fixes, and module paths that
+  follow the running kernel) is kept in `/etc/cudywrd/legacy/` as cudywrd's
+  fallback and for `cudy rollback`.
+- `/etc/init.d/dnsmasq` is cudywrd's shim: podkop and LuCI still run
+  `/etc/init.d/dnsmasq restart`, and that restarts cudywrd's dnsmasq.
+- `/lib/preinit/80_mount_root` and `/sbin/jffs2reset`: one upper directory
+  per series, see above.
+- `/lib/preinit/78_r82_wired` loads `r82wan.ko` for the running kernel.
+- `update-from-release.sh` learned `COMMIT=no`: write the other slot and
+  boot it once, from a router that already runs the port (patch 0003).
 
 ## Speed
 
-Out of the box the port does all receive processing on CPU0. The Ethernet
-interrupt, the radios' interrupts and the 5 GHz driver threads all fight
-over one core while the other three idle. On our unit 5 GHz Wi-Fi sat at
-60-70 Mbit/s, on a line that does 200.
+Out of the box the port does all receive processing on CPU0. On our unit
+5 GHz Wi-Fi sat at 60-70 Mbit/s, on a line that does 200. Moving the radio
+interrupts and the 5 GHz driver threads to CPU1-3 and turning on RPS got
+the same phone 160-180 Mbit/s. cudywrd does that now and keeps it in place
+(`cudy tune`); it was the `netspread` script in v0.1.0.
 
-`netspread` runs once at boot (S99). It waits for the Wi-Fi driver, moves
-the 5 GHz driver threads to CPU2, spreads the radio interrupts over CPU1-3
-and turns on RPS on CPU1-3 for eth0, eth1, wl0, wl1, br-lan and pppoe-wan
-(if PPPoE is already up by then; otherwise run `/etc/init.d/netspread start`
-again later). The same phone in the same spot then got 160-180 Mbit/s. It
-changes nothing persistent; `/etc/init.d/netspread disable` and a reboot
-undo it.
-
-The next ceiling is the port's Ethernet driver, which keeps one TX buffer
-and copies every frame through uncached memory. The port's author measured
-about 310-330 Mbit/s over PPPoE. Fixing that is a driver rewrite, not a
-script.
+v0.2.0 adds the kernel side: `HZ=1000` (see "Kernel"), high-resolution
+timers, voluntary preemption, and nft flow offload in the kernel. The next
+ceiling is the port's Ethernet driver, which keeps one TX buffer and copies
+every frame through uncached memory. That is a driver rewrite.
 
 ## Python
 
@@ -327,7 +435,7 @@ router, and TypeScript for bun:
   back to an unguarded `--slot`, and its `--no-commit` commits the new slot.
   `bun test tools/` runs its tests against a fake router.
 - `tools/mk-r82-dtb.ts` generates the device tree.
-- `tools/r82-build.ts` does the ELF and FIT checks of the repack build.
+- `tools/fit.ts` builds and checks the bootfs FIT from the release FIT.
 - `tools/mk-manifest.ts` writes `manifest.json` for a release.
 
 The upstream port still carries Python of its own, which we leave alone:
@@ -337,19 +445,17 @@ in `tools/build_release.sh`. None of it runs in our build.
 
 ## Layout
 
-    patches/    4 patches against the port at 5f6668f, applied in order
-    dts/        the R82 device tree, source and compiled
-    files/      init scripts that go into the rootfs as they are
-    tools/      cudy-install.ts, mk-r82-dtb.ts, r82-build.ts, mk-manifest.ts (+ tests)
-    build.sh    fetch, prepare, tools, images
-    scripts/    release.sh (pack and sign), scrub-check.sh (run before every push)
-    keys/       ota.pub, the release signing key
-    .github/    the build and release workflow
-
-## Related
-
-[ellerotta/cudywrd](https://github.com/ellerotta/cudywrd) is a companion
-daemon for this router that we are writing now. Nothing here depends on it.
+    patches/       3 patches against the port at 5f6668f, applied in order
+    patches/kernel kernel patches on top of the port's bcm96764.patch
+    kernel/        the kernel config and the layout probe
+    rootfs/        the package list and the kmod names cudy-kmods provides
+    dts/           the R82 device tree, source and compiled
+    files/         files that go into the rootfs as they are
+    tools/         cudy-install.ts, mk-r82-dtb.ts, fit.ts, mk-manifest.ts (+ tests)
+    build.sh       fetch, prepare, tools, kernel, modules, rootfs, images
+    scripts/       release.sh (pack and sign), scrub-check.sh (run before every push)
+    keys/          ota.pub, the release signing key
+    .github/       the build and release workflow
 
 ## Credits and license
 
