@@ -108,12 +108,41 @@ To drop it, just reboot. Stock comes back, on factory defaults.
   driver reboots the router for some changes, such as the channel width.
   That is expected.
 - Do not touch System -> Firmware update (GitHub). It installs WR3600
-  images. There is no in-place update for the E yet. The installer only
-  talks to stock firmware, so updating means `cudy-update to-stock`, setting
-  a stock admin password in the first-run wizard, and installing again.
-  We have not done that round trip yet and don't know whether the port's
-  settings survive it, so copy your configuration off first:
+  images. To update, install a new build from the port itself (next
+  section), or go back to stock with `cudy-update to-stock`, set a stock
+  admin password in the first-run wizard and install again. We have not
+  done that stock round trip yet and don't know whether the port's settings
+  survive it, so copy your configuration off first:
   `scp -O -r root@192.168.10.1:/etc/config .`
+
+## Updating from the port
+
+An image built from this version on can install the next build itself,
+with the same trial as from stock. On the router:
+
+    scp -O bootfs-wr3600e.itb rootfs-wr3600e.sq root@192.168.10.1:/tmp/
+    ssh root@192.168.10.1 \
+        'COMMIT=no sh /usr/bin/update-from-release.sh /tmp/bootfs-wr3600e.itb /tmp/rootfs-wr3600e.sq'
+
+It writes the slot the router is not running from, checks the readback and
+that the new rootfs mounts, leaves the running slot committed and arms a
+one-time boot of the new one through `bootstate66.ko`. The router reboots
+into the new build once; keep it with `cudy-trial-keep --yes`, or reboot to
+go back to the build you ran before. The work runs in the background, the
+log is `/tmp/update-from-release.log` and every step also goes to `dmesg`.
+It does not touch the settings volume.
+
+After a first install the other slot is where stock lives, and writing it
+erases stock, and with it the way back through `cudy-update to-stock`. So
+the script refuses when the other slot holds anything but a build of this
+port, unless you add `FORCE=1`. Once two builds of the port sit in the two
+slots, that question does not come up again.
+Without `COMMIT=no` the script commits the new slot for good, with no
+trial. `DRYRUN=1` only prints the plan.
+
+An image older than this version has no `bootstate66.ko` and its
+`update-from-release.sh` skips the check for stock in the other slot, so
+update such a router through stock as above.
 
 ## Without the host installer
 

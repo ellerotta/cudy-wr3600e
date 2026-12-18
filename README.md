@@ -8,8 +8,8 @@ other board. Everything here is a set of patches and a few files on top of
 the port at release v2026-11-24-pre (commit `5f6668f`), not a fork.
 
 It has been running on our own WR3600E V1.0 since 2026-12-08 as the main
-home router: PPPoE WAN, both radios, LuCI and podkop. One unit is not a
-fleet, so read the warnings below before you flash anything.
+home router: PPPoE WAN, both radios and LuCI. One unit is not a fleet, so
+read the warnings below before you flash anything.
 
 ## WR3600 vs WR3600E
 
@@ -43,11 +43,19 @@ What we changed, briefly:
   `eth0`, so PPPoE, provider VLANs, the nft rules and the LEDs work without
   touching them.
 - A trial boot that actually falls back to stock (more on that below), and
-  `cudy-trial-keep` to make it permanent.
+  `cudy-trial-keep` to make it permanent. The same trial also works from the
+  port itself: `bootstate66.ko` gives the port kernel the stock
+  `/proc/bootstate/reset_reason`, and `COMMIT=no update-from-release.sh`
+  uses it.
+- `sysport66.ko`, a new driver for the SoC's Ethernet DMA (SYSTEMPORT) that
+  replaces that part of the port's `enet6764`, see "Speed".
+- `bcm_shim.ko`, the port's Wi-Fi compatibility layer, rebuilt from the
+  port's own sources with one fix, for the oops in the Wi-Fi blob at every
+  reboot.
 - Three router-side fixes in `files/`, see "Changes to the port's scripts".
 
 All rootfs additions do nothing on an R77 or R69 board, except the trial
-boot handling, which is generic.
+boot handling and the `bcm_shim` fix, which are generic.
 
 ## What works
 
@@ -55,9 +63,13 @@ Tested on one WR3600E V1.0 that had stock 2.5.4b:
 
 - WAN on the WAN jack, PPPoE included, with the factory WAN MAC.
 - LAN1-3 and both radios (5 GHz at VHT80, 2.4 GHz).
-- LuCI, podkop 0.7.24 with its DNS lists, static DHCP leases.
+- LuCI and static DHCP leases. podkop and luci-app-podkop are no longer in
+  the image; sing-box still is.
 - The LAN and Wi-Fi LEDs follow their interfaces.
-- Trial boot with `--no-commit`, then `cudy-trial-keep --yes`.
+- Trial boot with `--no-commit`, then `cudy-trial-keep --yes`. A trial
+  started from the port worked too, with a separate script that does what
+  `COMMIT=no update-from-release.sh` does now; the script in the image is
+  new and has not run on our unit yet.
 
 Known rough edges:
 
@@ -88,8 +100,8 @@ Firmware update (GitHub)" page and `cudy-update install` download the
 upstream WR3600 (R77) sysupgrade image. It carries the R77 device tree, so
 you lose the WAN port, and it writes the other slot, which is where your
 stock firmware lives. There is no board check in it. Update by building
-from this repo and installing again. `cudy-update to-stock` is fine, it only
-switches slots.
+from this repo and installing again, from stock or from the port (see
+INSTALL.md). `cudy-update to-stock` is fine, it only switches slots.
 
 **Slots and the way back.** The flash has two firmware slots, each a
 bootfs + rootfs pair of UBI volumes: slot 1 is `bootfs1`/`rootfs1`
@@ -156,14 +168,30 @@ The result lands in `work/out`: `bootfs-wr3600e.itb`,
 from `SOURCE_DATE_EPOCH` and every tool version is pinned; the build that
 produced the image on our router gave the same bytes twice in a row.
 
-This is a repack, not a full source build. The release kernel, initramfs,
-Wi-Fi shim and blobs are reused byte for byte; the script checks the
-release hashes and that the FIT kernel image is unchanged. Only two things
-are new: the FIT's device tree is swapped for the R82 one, and `r82wan.ko`
-is compiled against the release config with the release kernel's symbol
-CRCs, so it loads into the release kernel with plain insmod. The port's own
-`tools/build_release.sh` also learns to build an R82 FIT, but it needs the
-port author's private build trees, so we have not run it.
+This is a repack, not a full source build. The release kernel, initramfs
+and blobs are reused byte for byte; the script checks the release hashes
+and that the FIT kernel image is unchanged. What is new: the FIT's device
+tree is swapped for the R82 one, and `r82wan.ko`, `sysport66.ko`,
+`bootstate66.ko` and `bcm_shim.ko` are compiled against the release config
+with the release kernel's symbol CRCs, so they load into the release kernel
+with plain insmod. The build checks every one of them against the release
+modules (vermagic, `struct module` size, every import with a release CRC),
+and after replacing `bcm_shim.ko` it checks again that every release module
+still finds the CRCs it imports.
+
+`bcm_shim.ko` is built from the `bsp-6.6/compat` sources of the port's
+v2026-11-24 source tarball (patch 0009), which are newer than the copy at
+`5f6668f` and are what the release module was built from: without our fix
+the rebuilt module has the same code, data and relocations as the
+release's. The only difference is the CRCs of 20 of its exports, which no
+other module in the image imports. Patch 0010 is the fix: the shim no longer
+hands the blob's PCI shutdown hook to the 6.6 driver core. That hook read
+its private data at a 4.19 offset, got the rebooting task instead, and
+oopsed on every reboot ("Segmentation fault" from `reboot`). The board still
+reset, because the port arms the watchdog before the shutdown hooks run.
+
+The port's own `tools/build_release.sh` also learns to build an R82 FIT,
+but it needs the port author's private build trees, so we have not run it.
 
 ### Broadcom binaries
 
@@ -267,10 +295,11 @@ and `scripts/release.sh` checks that the signature it made verifies with
 `keys/ota.pub` before anything is uploaded.
 
 The kernel and the rest of the port's binaries inside the images are the
-port's release files, unmodified. Their source is the upstream repository
-and the source tarball attached to its v2026-11-24-pre release; the source
-for everything we added is this repository at the tag. Every release says
-so in its notes.
+port's release files, unmodified, except `bcm_shim.ko`, which is rebuilt
+from the port's source tarball with our patch. Their source is the upstream
+repository and the source tarball attached to its v2026-11-24-pre release;
+the source for everything we added or changed is this repository at the
+tag. Every release says so in its notes.
 
 ## Changes to the port's scripts
 
@@ -280,41 +309,71 @@ so in its notes.
   address is no longer hardcoded: `uci set wifi66.settings.lan=192.168.1.1;
   uci commit wifi66; reboot` moves the router, DHCP range, gateway, DNS and
   NAT rules to that /24 (default 192.168.10.1). Static leases from LuCI work
-  now. The LAN dnsmasq follows podkop's settings (`noresolv`, `server`,
-  `cachesize` in `dhcp.@dnsmasq[0]`), so podkop's domain lists reach
-  sing-box; before this they silently didn't. `wifi66 dns_restart`
-  restarts only dnsmasq. And two busybox gotchas: `sleep 0.1` is rejected,
-  and `pgrep dnsmasq` also matched (and killed) the init script that called
-  it.
+  now. The LAN dnsmasq follows `noresolv`, `server` and `cachesize` in
+  `dhcp.@dnsmasq[0]`, so a DNS forwarder such as sing-box can be put in
+  front of it; before this those settings were silently ignored.
+  `wifi66 dns_restart` restarts only dnsmasq. And two busybox gotchas:
+  `sleep 0.1` is rejected, and `pgrep dnsmasq` also matched (and killed) the
+  init script that called it.
 - `etc/init.d/dnsmasq` replaces OpenWrt's dnsmasq init script with a shim.
   The port runs its own LAN dnsmasq from wifi66, and OpenWrt's service is
-  disabled, but podkop and LuCI still call `/etc/init.d/dnsmasq restart`.
-  The shim hands that to `wifi66 dns_restart`. The original script stays in
-  the image as `/etc/dnsmasq.init.openwrt`.
+  disabled, but LuCI still calls `/etc/init.d/dnsmasq restart`. The shim
+  hands that to `wifi66 dns_restart`. The original script stays in the
+  image as `/etc/dnsmasq.init.openwrt`.
 - `etc/init.d/netspread`, see below.
 
-The build also drops the release crontab's `podkop sota_*` lines. Those
-commands no longer exist in podkop.
+The build also removes podkop and luci-app-podkop from the image, files
+and opkg entries alike, together with the release crontab's `podkop sota_*`
+lines. sing-box stays installed. And it replaces the release's
+`/usr/bin/update-from-release.sh` with the patched one: its check for stock
+firmware in the other slot never fired, so it overwrote stock without
+`FORCE=1`. It now really needs `FORCE=1` for that, and it learned
+`COMMIT=no` for trials.
 
 ## Speed
 
-Out of the box the port does all receive processing on CPU0. The Ethernet
-interrupt, the radios' interrupts and the 5 GHz driver threads all fight
-over one core while the other three idle. On our unit 5 GHz Wi-Fi sat at
-60-70 Mbit/s, on a line that does 200.
+The port's Ethernet driver has no receive interrupt: a timer polls the
+receive ring, and on this kernel (100 Hz, no high-resolution timers) every
+timer rounds up to 10 ms. It also copies every frame out of uncached memory
+and keeps one transmit buffer in flight. Ping to the router took 3-4 ms and
+TCP from the internet collapsed to a few tens of Mbit/s.
 
-`netspread` runs once at boot (S99). It waits for the Wi-Fi driver, moves
-the 5 GHz driver threads to CPU2, spreads the radio interrupts over CPU1-3
-and turns on RPS on CPU1-3 for eth0, eth1, wl0, wl1, br-lan and pppoe-wan
-(if PPPoE is already up by then; otherwise run `/etc/init.d/netspread start`
-again later). The same phone in the same spot then got 160-180 Mbit/s. It
-changes nothing persistent; `/etc/init.d/netspread disable` and a reboot
-undo it.
+`sysport66.ko` replaces that part of `enet6764` (the PMC, switch and MDIO
+parts stay): NAPI driven by the receive interrupt, zero-copy receive from
+page fragments, a 128-entry transmit ring. Preinit (`77_sysport66`) moves
+the Ethernet DMA block over to it before the WAN VLAN is built, and goes
+back to the old driver if it does not load or `eth1` does not appear.
+Measured on our unit, same line, old driver -> sysport66:
 
-The next ceiling is the port's Ethernet driver, which keeps one TX buffer
-and copies every frame through uncached memory. The port's author measured
-about 310-330 Mbit/s over PPPoE. Fixing that is a driver rewrite, not a
-script.
+| | old | sysport66 |
+|---|---|---|
+| ping wired PC -> router | 3.7 ms | 0.18 ms |
+| router -> wired PC (HTTP) | ~380 Mbit/s | 614 Mbit/s |
+| wired PC -> router (HTTP POST) | ~366 Mbit/s | 901 Mbit/s |
+| WAN download, 4 streams | 30-59 Mbit/s | 121-207 Mbit/s |
+| WAN download, 1 stream | ~22 Mbit/s | 150 Mbit/s |
+| router -> laptop, 2.4 GHz | 106 Mbit/s | 133 Mbit/s |
+
+The WAN numbers depend on the server; the CPUs were mostly idle. To go back
+to the old driver:
+
+    uci set wifi66.settings.sysport66=0; uci commit wifi66; reboot
+
+Out of the box the port also does all receive processing on CPU0: the
+Ethernet interrupt, the radios' interrupts and the 5 GHz driver threads all
+fight over one core while the other three idle. On our unit 5 GHz Wi-Fi sat
+at 60-70 Mbit/s, on a line that does 200.
+
+`netspread` runs once at boot (S99). It waits for the Wi-Fi driver and
+finds the interrupts by name. With sysport66 the Ethernet interrupt stays
+on CPU0, the wl0 interrupt goes to CPU1, the 5 GHz driver threads to CPU2
+and everything 2.4 GHz to CPU3 (with the old driver Ethernet is on CPU1 and
+the others move along). RPS for eth0, eth1, wl0, wl1, br-lan and pppoe-wan
+goes to every CPU but the Ethernet one (pppoe-wan only if PPPoE is already
+up by then; otherwise run `/etc/init.d/netspread start` again later). The
+first version of it took the same phone in the same spot from 60-70 to
+160-180 Mbit/s. It changes nothing persistent; `/etc/init.d/netspread
+disable` and a reboot undo it.
 
 ## Python
 
@@ -337,7 +396,7 @@ in `tools/build_release.sh`. None of it runs in our build.
 
 ## Layout
 
-    patches/    4 patches against the port at 5f6668f, applied in order
+    patches/    12 patches against the port at 5f6668f, applied in order
     dts/        the R82 device tree, source and compiled
     files/      init scripts that go into the rootfs as they are
     tools/      cudy-install.ts, mk-r82-dtb.ts, r82-build.ts, mk-manifest.ts (+ tests)

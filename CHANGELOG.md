@@ -6,6 +6,26 @@ fails the build on purpose.
 
 ## Unreleased
 
+- sysport66, a new driver for the SoC's Ethernet DMA, replaces that part of
+  the port's enet6764: receive interrupt instead of a 10 ms poll, zero-copy
+  receive, a real transmit ring. On our unit ping to the router went from
+  3.7 to 0.18 ms, WAN downloads from 30-59 to 121-207 Mbit/s (4 streams)
+  and from ~22 to 150 Mbit/s (1 stream), wired LAN to 614/901 Mbit/s.
+  `uci set wifi66.settings.sysport66=0; uci commit wifi66; reboot` goes back
+  to the old driver.
+- netspread finds the interrupts by name and keeps the Ethernet interrupt
+  and the radios on separate cores, with either driver.
+- podkop and luci-app-podkop are no longer in the image. sing-box stays.
+- bcm_shim.ko is now rebuilt from the port's v2026-11-24 sources, with a fix
+  for the oops in the Wi-Fi blob's shutdown hook at every reboot (the
+  "Segmentation fault" from `reboot`).
+- `update-from-release.sh` really needs `FORCE=1` before it overwrites stock
+  in the other slot; its check never fired before.
+- Trial boots from the port: `COMMIT=no update-from-release.sh` installs
+  the next build into the other slot and boots it once, like `--no-commit`
+  from stock. `bootstate66.ko` provides the `/proc/bootstate/reset_reason`
+  it needs.
+
 ## v0.1.0
 
 First public build. Same base as the image that has been running on our
