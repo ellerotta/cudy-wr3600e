@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 22:42:09 +0300
+Subject: [PATCH 7/7] r82: preinit runs the datapath on sysport66
+
+77_sysport66 unbinds 80340400.systemport from sysport6764 and loads
+sysport66.ko before 78_r82_wired builds the WAN VLAN on eth1. The switch
+wifi66.settings.sysport66 (default on) is read from the settings volume,
+which is not the overlay yet at that point. If the module does not load or
+eth1 does not show up, sysport6764 is bound again.
+---
+ .../lib/preinit/77_sysport66                  | 88 +++++++++++++++++++
+ tools/build_r82_from_release.sh               | 10 ++-
+ 2 files changed, 94 insertions(+), 4 deletions(-)
+ create mode 100755 kernel/rootfs-overlay-release/lib/preinit/77_sysport66
+
+diff --git a/kernel/rootfs-overlay-release/lib/preinit/77_sysport66 b/kernel/rootfs-overlay-release/lib/preinit/77_sysport66
+new file mode 100755
+index 0000000..6a51838
+--- /dev/null
++++ b/kernel/rootfs-overlay-release/lib/preinit/77_sysport66
+@@ -0,0 +1,75 @@
++#!/bin/sh
++
++sp66_dev=80340400.systemport
++sp66_old=/sys/bus/platform/drivers/sysport6764
++
++sp66_log() { echo "cudy66: sysport66: $*" > /dev/kmsg 2>/dev/null; }
++
++sp66_enabled() {
++	sp66_cfg=/etc/config
++	sp66_mnt=/tmp/.sysport66-cfg
++	sp66_vol=
++	for sp66_v in /sys/class/ubi/ubi*_*; do
++		[ "$(cat "$sp66_v/name" 2>/dev/null)" = cudy66_data ] || continue
++		sp66_vol=/dev/${sp66_v##*/}
++		break
++	done
++	if [ -n "$sp66_vol" ] && mkdir -p "$sp66_mnt" && mount -t ubifs -o ro "$sp66_vol" "$sp66_mnt" 2>/dev/null; then
++		[ -f "$sp66_mnt/upper/etc/config/wifi66" ] && sp66_cfg=$sp66_mnt/upper/etc/config
++	fi
++	sp66_val=$(uci -q -c "$sp66_cfg" get wifi66.settings.sysport66)
++	umount "$sp66_mnt" 2>/dev/null
++	rmdir "$sp66_mnt" 2>/dev/null
++	[ "$sp66_val" != 0 ]
++}
++
++sp66_wait() {
++	sp66_n=$1
++	shift
++	until "$@"; do
++		[ "$sp66_n" -gt 0 ] || return 1
++		sleep 1
++		sp66_n=$((sp66_n - 1))
++	done
++}
++sp66_unbound() { [ ! -e "/sys/bus/platform/devices/$sp66_dev/driver" ]; }
++sp66_eth1() { [ -e /sys/class/net/eth1 ]; }
++
++sp66_swap() {
++	sp66_ko=/lib/modules/6.6.93/sysport66.ko
++
++	case "$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)" in
++	*BCM96764/R82*) ;;
++	*) return 0 ;;
++	esac
++	[ -f "$sp66_ko" ] && [ -e "$sp66_old/$sp66_dev" ] || return 0
++	if ! sp66_enabled; then
++		sp66_log "off (wifi66.settings.sysport66=0), staying on sysport6764"
++		return 0
++	fi
++	echo "$sp66_dev" > "$sp66_old/unbind" &
++	if ! sp66_wait 10 sp66_unbound; then
++		sp66_log "unbinding $sp66_dev from sysport6764 did not finish in 10 s; wired network may be down"
++		return 0
++	fi
++	if insmod "$sp66_ko" 2>/dev/null || /usr/bin/insmodf "$sp66_ko" 2>/dev/null; then
++		if sp66_wait 10 sp66_eth1; then
++			sp66_log "datapath on sysport66 (off switch: wifi66.settings.sysport66=0)"
++			return 0
++		fi
++		sp66_log "no eth1 from sysport66 after 10 s; back to sysport6764"
++		rmmod sysport66 2>/dev/null
++	else
++		sp66_log "sysport66.ko did not load (see dmesg); back to sysport6764"
++	fi
++	sp66_drv=$(readlink "/sys/bus/platform/devices/$sp66_dev/driver" 2>/dev/null) &&
++		echo "$sp66_dev" > "/sys/bus/platform/drivers/${sp66_drv##*/}/unbind"
++	echo "$sp66_dev" > "$sp66_old/bind"
++	if sp66_wait 10 sp66_eth1; then
++		sp66_log "sysport6764 is back"
++	else
++		sp66_log "sysport6764 did not come back: no eth1"
++	fi
++}
++
++boot_hook_add preinit_main sp66_swap
+diff --git a/tools/build_r82_from_release.sh b/tools/build_r82_from_release.sh
+index 054658d..3904e6b 100755
+--- a/tools/build_r82_from_release.sh
++++ b/tools/build_r82_from_release.sh
+@@ -5,7 +5,4 @@
+ #   bootfs-wr3600e.itb   the release kernel+initramfs, byte for byte, with the
+ #                        R82 device tree (kernel/port/fdt_96764SV1-66-R82.dts)
+-#                        77_cudy_trial / 78_r82_wired + LED defaults, plus the
+-#                        router fixes from kernel/rootfs-overlay-r82 (wifi66,
+-#                        dnsmasq shim, netspread)
+ #
+ # Nothing of the tested release binaries (kernel, initramfs modules, Wi-Fi
+@@ -76,7 +73,8 @@ echo "bootfs-wr3600e.itb: $bsz bytes ($(( (bsz + 126975) / 126976 )) LEB)"
+ say "6 rootfs-wr3600e.sq"
+ O=$R/kernel/rootfs-overlay-release
+ install -m 0644 "$W/r82wan/r82wan.ko" "$W/sysport66/sysport66.ko" "$KM/"
+-install -m 0755 "$O/lib/preinit/77_cudy_trial" "$O/lib/preinit/78_r82_wired" "$W/rootfs/lib/preinit/"
++install -m 0755 "$O/lib/preinit/77_cudy_trial" "$O/lib/preinit/77_sysport66" "$O/lib/preinit/78_r82_wired" \
++	"$W/rootfs/lib/preinit/"
+ install -m 0755 "$O/etc/uci-defaults/95-cudy-r82-leds" "$W/rootfs/etc/uci-defaults/"
+ install -m 0755 "$O/usr/sbin/cudy-trial-keep" "$W/rootfs/usr/sbin/"
+ # Fixes that ran on a WR3600E for a while before landing here (build.sh copies
