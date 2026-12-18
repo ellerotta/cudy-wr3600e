@@ -1,0 +1,536 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:24:32 +0300
+Subject: [PATCH] bcm_shim: the sources the release was built from
+
+The release's bcm_shim.ko was built from bsp-6.6/compat of the 2026-11-24
+source tarball, which is newer than this commit's copy (station-mode scan
+results, connect_pass_channel, vif context, netdev and skb fixes). These are
+those seven files verbatim: built with the release kernel tree and CRCs, every
+code and data section and every relocation of the module is identical to the
+release's bcm_shim.ko.
+---
+ bsp-6.6/compat/cfg80211_compat.c |  43 ++++++++--
+ bsp-6.6/compat/shim_cfg_events.c | 133 +++++++++++++++++++++++++++++++
+ bsp-6.6/compat/shim_netdev.c     |  19 ++++-
+ bsp-6.6/compat/shim_netdev.h     |   2 +
+ bsp-6.6/compat/shim_skb.c        |   8 ++
+ bsp-6.6/compat/shim_wiphy.c      | 131 ++++++++++++++++++++++++++++--
+ bsp-6.6/compat/wl_compat.c       |  32 ++++++++
+ 7 files changed, 353 insertions(+), 15 deletions(-)
+
+diff --git a/bsp-6.6/compat/cfg80211_compat.c b/bsp-6.6/compat/cfg80211_compat.c
+index cd0d961..0e4c59b 100644
+--- a/bsp-6.6/compat/cfg80211_compat.c
++++ b/bsp-6.6/compat/cfg80211_compat.c
+@@ -370,15 +370,21 @@ wl_shim_scan_66_to_19(const struct cfg80211_scan_request *src)
+ 	dst->notified = src->notified;
+ 	dst->no_cck = src->no_cck;
+ 	{
+-		unsigned int i;
++		unsigned int i, n = 0;
+ 
+ 		if (!dst->wdev || !dst->wiphy)
+ 			goto invalid;
++		/* A channel the blob dropped from its own table when the
++		 * country changed (5170 MHz under RU, for one) has no legacy
++		 * partner: leave it out instead of failing the whole scan. */
+ 		for (i = 0; i < src->n_channels; i++) {
+-			dst->channels[i] = shim_channel_legacy(src->channels[i]);
+-			if (!dst->channels[i])
+-				goto invalid;
++			dst->channels[n] = shim_channel_legacy(src->channels[i]);
++			if (dst->channels[n])
++				n++;
+ 		}
++		if (src->n_channels && !n)
++			goto invalid;
++		dst->n_channels = n;
+ 	}
+ 	/* DROPPED: scan_6ghz, scan_6ghz_params, n_6ghz_params (no 6 GHz
+ 	 * collocated-scan support in the 4.19 firmware API). */
+@@ -1163,11 +1169,25 @@ static int wl66_scan(struct wiphy *wiphy,
+  * only the [channel..crypto) prefix is provably identical (assert below
+  * pins offsetof(crypto)). WEP travels in key/key_len/key_idx, same in
+  * both trees. DROPPED: trailing edmg. */
++/* With a channel in the request the blob's connect runs its join scan with
++ * dwell times of its own (the whole attempt is over in ~125 ms), and on this
++ * port that is never enough: 0 of ~20 attempts found a BSS that an ordinary
++ * scan shows at -59 dBm, while a join with a 400 ms dwell associated at the
++ * first try (bench 2026-09-20).  Without a channel the blob falls back to
++ * the scan_unassoc_time / scan_nprobes settings, which userspace can set, so
++ * by default the channel is withheld and the blob scans the band itself. */
++static bool connect_pass_channel;
++module_param(connect_pass_channel, bool, 0644);
++MODULE_PARM_DESC(connect_pass_channel,
++		 "hand the target channel to the blob's connect (short fixed join scan)");
++
+ static void wl_shim_connect_66_to_19(const struct cfg80211_connect_params *src,
+ 				     struct wl419_connect_params *dst)
+ {
+-	dst->channel = shim_channel_legacy(src->channel);
+-	dst->channel_hint = shim_channel_legacy(src->channel_hint);
++	dst->channel = connect_pass_channel ?
++		       shim_channel_legacy(src->channel) : NULL;
++	dst->channel_hint = connect_pass_channel ?
++			    shim_channel_legacy(src->channel_hint) : NULL;
+ 	dst->bssid = src->bssid;
+ 	dst->bssid_hint = src->bssid_hint;
+ 	dst->ssid = src->ssid;
+@@ -1412,7 +1432,9 @@ static struct wireless_dev * wl66_add_virtual_intf(struct wiphy *wiphy,
+ 	{
+ 		struct wireless_dev *old, *native;
+ 
++		WRITE_ONCE(shim_vif_context, current);
+ 		old = b->add_virtual_intf(old_wiphy, name, name_assign_type, type, params);
++		WRITE_ONCE(shim_vif_context, NULL);
+ 		if (IS_ERR_OR_NULL(old))
+ 			return old ? old : ERR_PTR(-ENODEV);
+ 		native = shim_wdev_native((void *)old);
+@@ -1434,7 +1456,14 @@ static int wl66_del_virtual_intf(struct wiphy *wiphy,
+ 
+ 	if (!b || !b->del_virtual_intf)
+ 		return wl_op_missing_int("del_virtual_intf");
+-	return CFG_CALL(del_virtual_intf, old_wiphy, old_wdev);
++	{
++		int ret;
++
++		WRITE_ONCE(shim_vif_context, current);
++		ret = CFG_CALL(del_virtual_intf, old_wiphy, old_wdev);
++		WRITE_ONCE(shim_vif_context, NULL);
++		return ret;
++	}
+ }
+ 
+ static int wl66_change_virtual_intf(struct wiphy *wiphy,
+diff --git a/bsp-6.6/compat/shim_cfg_events.c b/bsp-6.6/compat/shim_cfg_events.c
+index 08622b9..0de2e6e 100644
+--- a/bsp-6.6/compat/shim_cfg_events.c
++++ b/bsp-6.6/compat/shim_cfg_events.c
+@@ -136,3 +136,136 @@ void bcm419_cfg80211_michael_mic_failure(struct netdev419_view *old,
+ 		cfg80211_michael_mic_failure(dev, addr, type, id, tsc, shim_gfp419(gfp));
+ }
+ EXPORT_SYMBOL(bcm419_cfg80211_michael_mic_failure);
++
++/* ------------------------------------------------------------------ */
++/* Scan results and BSS lookups (station / repeater mode)              */
++/* ------------------------------------------------------------------ */
++/* Until 2026-09-20 these five went from the blob straight into the 6.6
++ * core.  The blob holds the LEGACY wiphy and hands back the 4.19-layout
++ * copy of the scan request, so every reported BSS was refused
++ * ("cfg80211_inform_bss_frame error") and the end of the first scan was
++ * BUG_ON(!wiphy) in wiphy_to_rdev() - triaging/repeater/.  The AP never
++ * scans, which is why it went unnoticed.
++ *
++ * struct cfg80211_bss is handed to the blob as an opaque native pointer:
++ * its call sites only unlink/put it or pass it on to connect_done/roamed.
++ */
++
++/* layout-identical to the first 43 bytes of the 6.6 struct (checked
++ * against the vendor 4.19.246 header); 6.6 only appended drv_data */
++struct cfg80211_inform_bss419 {
++	struct ieee80211_channel *chan;		/* LEGACY channel */
++	u32 scan_width;
++	s32 signal;
++	u64 boottime_ns;
++	u64 parent_tsf;
++	u8 parent_bssid[ETH_ALEN] __aligned(2);
++	u8 chains;
++	s8 chain_signal[IEEE80211_MAX_CHAINS];
++};
++static_assert(offsetof(struct cfg80211_inform_bss419, boottime_ns) ==
++	      offsetof(struct cfg80211_inform_bss, boottime_ns));
++static_assert(offsetof(struct cfg80211_inform_bss419, chain_signal) ==
++	      offsetof(struct cfg80211_inform_bss, chain_signal));
++
++/* per-scan tally, printed by scan_done when scan_debug is set or when the
++ * core refused anything - a scan that finds nothing is otherwise silent */
++static bool scan_debug;
++module_param(scan_debug, bool, 0644);
++static atomic_t bss_ok, bss_bad_chan, bss_refused;
++
++void bcm419_cfg80211_scan_done(struct wl419_scan_request *req419,
++			       struct cfg80211_scan_info *info)
++{
++	struct cfg80211_scan_request *orig;
++	int ok = atomic_xchg(&bss_ok, 0);
++	int bad = atomic_xchg(&bss_bad_chan, 0);
++	int ref = atomic_xchg(&bss_refused, 0);
++
++	if (scan_debug || bad || ref)
++		pr_info("bcm_shim: scan done%s: %d BSS accepted, %d on an unknown channel, %d refused by cfg80211\n",
++			info && info->aborted ? " (aborted)" : "", ok, bad, ref);
++	orig = cfg80211_compat_scan_lookup(req419);
++	if (!orig) {
++		pr_warn_once("bcm_shim: scan_done for an unknown request %p\n",
++			     req419);
++		return;
++	}
++	/* struct cfg80211_scan_info is the same in both trees */
++	cfg80211_scan_done(orig, info);
++	cfg80211_compat_scan_done(req419);	/* frees the 4.19 copy */
++}
++EXPORT_SYMBOL(bcm419_cfg80211_scan_done);
++
++struct cfg80211_bss *
++bcm419_cfg80211_inform_bss_frame_data(struct wiphy419_view *old,
++				      struct cfg80211_inform_bss419 *data,
++				      struct ieee80211_mgmt *mgmt, size_t len,
++				      unsigned int gfp)
++{
++	struct wiphy *wiphy = shim_wiphy_native(old);
++	struct cfg80211_inform_bss native = {};
++	struct cfg80211_bss *bss;
++
++	if (!wiphy || !data || !mgmt)
++		return NULL;
++	native.chan = shim_channel_native(data->chan);
++	if (!native.chan) {
++		atomic_inc(&bss_bad_chan);
++		return NULL;
++	}
++	native.scan_width = data->scan_width;
++	native.signal = data->signal;
++	native.boottime_ns = data->boottime_ns;
++	native.parent_tsf = data->parent_tsf;
++	memcpy(native.parent_bssid, data->parent_bssid, ETH_ALEN);
++	native.chains = data->chains;
++	memcpy(native.chain_signal, data->chain_signal,
++	       sizeof(native.chain_signal));
++	bss = cfg80211_inform_bss_frame_data(wiphy, &native, mgmt, len,
++					     shim_gfp419(gfp));
++	atomic_inc(bss ? &bss_ok : &bss_refused);
++	return bss;
++}
++EXPORT_SYMBOL(bcm419_cfg80211_inform_bss_frame_data);
++
++struct cfg80211_bss *
++bcm419_cfg80211_get_bss(struct wiphy419_view *old,
++			struct ieee80211_channel *chan419, const u8 *bssid,
++			const u8 *ssid, size_t ssid_len,
++			u32 bss_type, u32 privacy)
++{
++	struct wiphy *wiphy = shim_wiphy_native(old);
++	struct ieee80211_channel *chan = NULL;
++
++	if (!wiphy)
++		return NULL;
++	if (chan419) {
++		chan = shim_channel_native(chan419);
++		if (!chan)
++			return NULL;
++	}
++	return cfg80211_get_bss(wiphy, chan, bssid, ssid, ssid_len,
++				bss_type, privacy);
++}
++EXPORT_SYMBOL(bcm419_cfg80211_get_bss);
++
++void bcm419_cfg80211_put_bss(struct wiphy419_view *old,
++			     struct cfg80211_bss *bss)
++{
++	struct wiphy *wiphy = shim_wiphy_native(old);
++
++	if (wiphy && bss)
++		cfg80211_put_bss(wiphy, bss);
++}
++EXPORT_SYMBOL(bcm419_cfg80211_put_bss);
++
++void bcm419_cfg80211_unlink_bss(struct wiphy419_view *old,
++				struct cfg80211_bss *bss)
++{
++	struct wiphy *wiphy = shim_wiphy_native(old);
++
++	if (wiphy && bss)
++		cfg80211_unlink_bss(wiphy, bss);
++}
++EXPORT_SYMBOL(bcm419_cfg80211_unlink_bss);
+diff --git a/bsp-6.6/compat/shim_netdev.c b/bsp-6.6/compat/shim_netdev.c
+index afbc5c6..5715256 100644
+--- a/bsp-6.6/compat/shim_netdev.c
++++ b/bsp-6.6/compat/shim_netdev.c
+@@ -652,6 +652,9 @@ static int netdev419_prepare(struct netdev419_entry *entry,
+ 	return 0;
+ }
+ 
++/* the task that is inside the blob's add/del_virtual_intf right now */
++struct task_struct *shim_vif_context;
++
+ int shim_netdev_register_locked(struct netdev419_view *old,
+ 			       const struct net_device_ops *ops)
+ {
+@@ -668,7 +671,16 @@ int shim_netdev_register_locked(struct netdev419_view *old,
+ 	if (ret)
+ 		return ret;
+ 	entry->in_register = true;
+-	ret = register_netdevice(dev);
++	/* Inside add_virtual_intf the caller (nl80211) holds the wiphy mutex,
++	 * and 6.6 wants cfg80211_register_netdevice() there: a plain
++	 * register_netdevice() makes cfg80211's NETDEV_REGISTER notifier take
++	 * the same mutex again - "iw interface add" sat in D state in
++	 * cfg80211_netdev_notifier_call forever (bench 2026-09-20).  The 4.19
++	 * blob knows nothing of this, so the bridge marks the context. */
++	if (READ_ONCE(shim_vif_context) == current && dev->ieee80211_ptr)
++		ret = cfg80211_register_netdevice(dev);
++	else
++		ret = register_netdevice(dev);
+ 	entry->in_register = false;
+ 	if (ret)
+ 		dev->needs_free_netdev = false; /* explicit free of failed registration */
+@@ -695,7 +707,10 @@ int shim_netdev_unregister_locked(struct netdev419_view *old)
+ 		return -EPERM;
+ 	if (dev->reg_state != NETREG_REGISTERED)
+ 		return -EINVAL;
+-	unregister_netdevice_queue(dev, NULL);
++	if (READ_ONCE(shim_vif_context) == current && dev->ieee80211_ptr)
++		cfg80211_unregister_netdevice(dev);	/* see shim_netdev_register_locked */
++	else
++		unregister_netdevice_queue(dev, NULL);
+ 	netdev419_sync_core(netdev_priv(dev));
+ 	return 0; /* auto-free, if requested, occurs at the caller's rtnl_unlock */
+ }
+diff --git a/bsp-6.6/compat/shim_netdev.h b/bsp-6.6/compat/shim_netdev.h
+index f8f73a9..cfd660f 100644
+--- a/bsp-6.6/compat/shim_netdev.h
++++ b/bsp-6.6/compat/shim_netdev.h
+@@ -14,6 +14,8 @@ int shim_netdev_free_unregistered(struct netdev419_view *old);
+  * internal boundary; never pass the blob's net_device_ops directly. */
+ int shim_netdev_register(struct netdev419_view *old,
+ 			const struct net_device_ops *native_ops);
++/* set by the cfg80211 bridge around the blob's add/del_virtual_intf */
++extern struct task_struct *shim_vif_context;
+ int shim_netdev_register_locked(struct netdev419_view *old,
+ 			       const struct net_device_ops *native_ops);
+ int shim_netdev_unregister(struct netdev419_view *old);
+diff --git a/bsp-6.6/compat/shim_skb.c b/bsp-6.6/compat/shim_skb.c
+index 73d45d3..601cab3 100644
+--- a/bsp-6.6/compat/shim_skb.c
++++ b/bsp-6.6/compat/shim_skb.c
+@@ -595,6 +595,14 @@ static int skb419_metadata_out(struct sk_buff *native, struct skb419_view *old)
+ 	return 0;
+ }
+ 
++/* Imported packets were the first place this bit us: a 74-byte TCP ACK in a
++ * 320-byte buffer ended with tail 2 bytes past end; from then on the view
++ * failed validation, the next skb_push (the 70-byte cached 802.11 header in
++ * wlc_txc_cp) was refused and the blob memcpy()ed to NULL in its scheduler
++ * thread - a panic as soon as TCP flowed over a station link (bench
++ * 2026-09-20: "SKB419_FAIL skb_push requested=70 validate=-22 ...
++ * tail_off=322 end_off=320"). shim_skb_alloc() now gives every legacy buffer
++ * the 4.19 slab slack, so the import path needs no separate allowance. */
+ struct skb419_view *shim_skb_import(struct sk_buff *native, gfp_t gfp)
+ {
+ 	struct skb419_view *old;
+diff --git a/bsp-6.6/compat/shim_wiphy.c b/bsp-6.6/compat/shim_wiphy.c
+index ef53886..1b3dea8 100644
+--- a/bsp-6.6/compat/shim_wiphy.c
++++ b/bsp-6.6/compat/shim_wiphy.c
+@@ -485,6 +485,64 @@ static struct wiphy419_entry *wiphy419_entry_of(
+  * catches logic bugs loudly. Idempotent. */
+ /* No foreign pointer dereference. Channel arrays have different strides;
+  * only exact element identities of a published pair are accepted. */
++static u16 old_chan_freq(const u8 *old)
++{
++	u16 f;
++
++	memcpy(&f, old + WP419_O_CHAN_FREQ, sizeof(f));
++	return f;
++}
++
++/* The two tables are paired by index only until the blob touches its own:
++ * after a country change wl_update_wiphybands() hangs a NEW, shorter channel
++ * array on the legacy band (32 -> 17 entries under RU, different address) and
++ * drops the bands the radio is not locked to.  Seen on the bench 2026-09-20:
++ * a connect to a BSS on 5180 MHz reached the blob as "channel=40", and after
++ * the next boot every scan result was refused with "ieee80211_get_channel
++ * error".  So a channel is paired by FREQUENCY against the table the blob
++ * has right now; the array captured at publish time is only the fallback. */
++static const u8 *old_band_now(struct wiphy419_entry *entry, unsigned int slot,
++			      u32 *n)
++{
++	unsigned int i;
++
++	for (i = 0; i < WP419_NUM_BANDS; i++) {
++		const u8 *ob, *arr;
++		u32 band, cnt;
++
++		memcpy(&ob, entry->old->bytes + W_OFF(bands) + 4 * i, sizeof(ob));
++		if (!ob)
++			continue;
++		memcpy(&band, ob + WP419_O_BAND_BAND, sizeof(band));
++		if (band != slot)
++			continue;
++		memcpy(&arr, ob + WP419_O_BAND_CHANNELS, sizeof(arr));
++		memcpy(&cnt, ob + WP419_O_BAND_NCHAN, sizeof(cnt));
++		if (!arr || !cnt || cnt > 512)
++			return NULL;
++		*n = cnt;
++		return arr;
++	}
++	return NULL;
++}
++
++static const u8 *old_chan_by_freq(const u8 *arr, u32 n, u32 freq)
++{
++	u32 i;
++
++	for (i = 0; arr && i < n; i++)
++		if (old_chan_freq(arr + i * WP419_SZ_CHAN) == freq)
++			return arr + i * WP419_SZ_CHAN;
++	return NULL;
++}
++
++/* is p an element of the n-entry legacy array arr? */
++static bool old_chan_in(const u8 *arr, u32 n, const u8 *p)
++{
++	return arr && p >= arr && p < arr + n * WP419_SZ_CHAN &&
++	       !((p - arr) % WP419_SZ_CHAN);
++}
++
+ static struct ieee80211_channel *channel_pair(const void *channel, bool to_old)
+ {
+ 	struct wiphy419_entry *entry;
+@@ -496,17 +554,42 @@ static struct ieee80211_channel *channel_pair(const void *channel, bool to_old)
+ 	rcu_read_lock();
+ 	list_for_each_entry_rcu(entry, &wiphy419_views, list) {
+ 		for (b = 0; b < NUM_NL80211_BANDS; b++) {
++			struct ieee80211_channel *nat;
++			const u8 *now, *old;
++			u32 n, cnt = 0;
++
+ 			if (!entry->pub_band[b] || !entry->old_chan[b])
+ 				continue;
+-			for (i = 0; i < entry->pub_band[b]->n_channels; i++) {
+-				const void *old = entry->old_chan[b] + i * WP419_SZ_CHAN;
+-				struct ieee80211_channel *native = &entry->pub_chan[b][i];
+-
+-				if (channel == (to_old ? (const void *)native : old)) {
+-					result = to_old ? (void *)old : native;
++			nat = entry->pub_chan[b];
++			n = entry->pub_band[b]->n_channels;
++			now = old_band_now(entry, b, &cnt);
++			if (to_old) {
++				const struct ieee80211_channel *c = channel;
++
++				if (c < nat || c >= nat + n)
++					continue;
++				old = old_chan_by_freq(now, cnt, c->center_freq);
++				if (!old)
++					old = old_chan_by_freq(entry->old_chan[b], n,
++							       c->center_freq);
++				if (!old)
++					pr_warn_once("bcm_shim: no legacy partner for channel %u MHz\n",
++						     c->center_freq);
++				result = (void *)old;
++				goto out;
++			}
++			if (!old_chan_in(now, cnt, channel) &&
++			    !old_chan_in(entry->old_chan[b], n, channel))
++				continue;
++			for (i = 0; i < n; i++) {
++				if (nat[i].center_freq == old_chan_freq(channel)) {
++					result = &nat[i];
+ 					goto out;
+ 				}
+ 			}
++			pr_warn_once("bcm_shim: no native partner for channel %u MHz\n",
++				     old_chan_freq(channel));
++			goto out;
+ 		}
+ 	}
+ out:
+@@ -514,6 +597,42 @@ out:
+ 	return result;
+ }
+ 
++/* bench aid: "echo 1 > /sys/module/bcm_shim/parameters/chan_dump" prints
++ * both channel tables side by side, as the blob has them right now */
++static int chan_dump_set(const char *val, const struct kernel_param *kp)
++{
++	struct wiphy419_entry *entry;
++	unsigned int b, i;
++
++	rcu_read_lock();
++	list_for_each_entry_rcu(entry, &wiphy419_views, list) {
++		for (b = 0; b < NUM_NL80211_BANDS; b++) {
++			const u8 *ob;
++			const u8 *now = NULL;
++			u32 on = 0;
++
++			if (!entry->pub_band[b] || !entry->old_chan[b])
++				continue;
++			memcpy(&ob, entry->old->bytes + W_OFF(bands) + b * sizeof(void *), sizeof(ob));
++			if (ob) {
++				memcpy(&now, ob + WP419_O_BAND_CHANNELS, sizeof(now));
++				memcpy(&on, ob + WP419_O_BAND_NCHAN, sizeof(on));
++			}
++			pr_info("bcm_shim: chan_dump %s band %u: native n=%u, legacy array %px (at publish %px) n=%u\n",
++				wiphy_name(entry->native), b, entry->pub_band[b]->n_channels,
++				now, entry->old_chan[b], on);
++			for (i = 0; i < entry->pub_band[b]->n_channels; i++)
++				pr_info("bcm_shim:   [%2u] native %u MHz flags %x | legacy %u MHz\n", i,
++					entry->pub_chan[b][i].center_freq, entry->pub_chan[b][i].flags,
++					old_chan_freq(entry->old_chan[b] + i * WP419_SZ_CHAN));
++		}
++	}
++	rcu_read_unlock();
++	return 0;
++}
++static const struct kernel_param_ops chan_dump_ops = { .set = chan_dump_set };
++module_param_cb(chan_dump, &chan_dump_ops, NULL, 0200);
++
+ struct ieee80211_channel *shim_channel_legacy(const struct ieee80211_channel *native)
+ {
+ 	return channel_pair(native, true);
+diff --git a/bsp-6.6/compat/wl_compat.c b/bsp-6.6/compat/wl_compat.c
+index 5951bd1..bb4beb5 100644
+--- a/bsp-6.6/compat/wl_compat.c
++++ b/bsp-6.6/compat/wl_compat.c
+@@ -348,6 +348,31 @@ void dev_kfree_skb_thread_bulk(struct sk_buff *head, struct sk_buff *tail,
+ }
+ EXPORT_SYMBOL(dev_kfree_skb_thread_bulk);
+ 
++/* wlshared.ko subscribes to the bridge's switchdev FDB notifications to keep
++ * the packet-forwarding accelerator's tables in step.  There is no such
++ * accelerator here, and the blob reads switchdev_notifier_fdb_info with the
++ * 4.19 layout: 6.6 grew the embedded info header (extack, ctx), so the "addr"
++ * it picks up is always NULL.  In AP mode that ends in a failed lookup; with a
++ * radio in station mode the blob walks the uplink's station list and
++ * memcmp()s against that NULL - a panic whenever a bridge FDB entry ages out,
++ * i.e. five minutes after any wired device goes quiet (bench 2026-09-20,
++ * br_fdb_cleanup -> wl_swdev_event -> wl_pktfwd_request -> memcmp).  The
++ * blob's import is renamed to these (tools/stage_wifi_sta.py): accepted and
++ * never called back. */
++int bcm419_register_switchdev_notifier(struct notifier_block *nb)
++{
++	(void)nb;
++	return 0;
++}
++EXPORT_SYMBOL(bcm419_register_switchdev_notifier);
++
++int bcm419_unregister_switchdev_notifier(struct notifier_block *nb)
++{
++	(void)nb;
++	return 0;
++}
++EXPORT_SYMBOL(bcm419_unregister_switchdev_notifier);
++
+ /* =====================================================================
+  * B. d3lut / d3fwd in-RAM dictionary
+  * ===================================================================== */
+@@ -421,6 +446,13 @@ void *d3lut_ins(void *d3lut, uint8_t *sym, uint32_t pool, uint32_t policy)
+ 	if (!e)
+ 		return NULL;
+ 	memcpy(e->sym, sym, 6);
++	/* sta_list is a dll_t head: bcm_pktfwd.c dll_init()s it for every
++	 * element of the pool.  In station mode wl_pktfwd_request appends the
++	 * uplink AP to it on the first link event; with the head left zeroed
++	 * that was a NULL dereference in the blob's event thread and a panic
++	 * the moment an association succeeded (bench 2026-09-20). */
++	e->sta_next = &e->sta_next;
++	e->sta_prev = &e->sta_next;
+ 	lockdep_assert_held(&t->lock);
+ 	if (t->count[s] >= WL_D3LUT_ELEM_MAX) {
+ 		kfree(e);
+-- 
+2.50.1 (Apple Git-155)
+
