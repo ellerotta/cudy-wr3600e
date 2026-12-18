@@ -119,7 +119,7 @@ images() {
 	REL_ITB=$DL/rel-bootfs-release.itb REL_SQ=$DL/rel-rootfs.sq \
 	KSRC=$SRC/linux-$KVER KBUILD=$WORK/kbuild \
 	TC=$T/$TC_NAME/bin/arm-buildroot-linux-gnueabihf- \
-	DTC=$T/local/bin/dtc MKSQ=$T/local/bin/mksquashfs UNSQ=$T/local/bin/unsquashfs \
+	DTC=$T/local/bin/dtc MKSQ=$T/local/bin/mksquashfs UNSQ=$T/local/bin/unsquashfs XZ=$T/local/bin/xz \
 	OUT=$OUT W=$WORK/r82 JOBS=$JOBS \
 		"$PORT/tools/build_r82_from_release.sh"
 }
