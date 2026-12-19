@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 01:33:13 +0300
+Subject: [PATCH] tools: the port's helper modules built from source too
+
+reboot6764, vpcie66, cascade6764 and h30_bpm_live, h30_ubus_all and
+h30_irqgate are now built from the port's sources against the release
+kernel's CRCs, like r82wan, sysport66, bootstate66 and bcm_shim already
+were, and replace the release binaries. Their release copies are removed
+before the CRCs are harvested, so every import of the rebuilt set resolves
+against the rebuilt exports. The rebuilds match the release binaries
+section by section; building them is what lets the image name them.
+---
+ tools/build_r82_from_release.sh | 34 +++++++++++++++++++++++----------
+ 1 file changed, 24 insertions(+), 10 deletions(-)
+
+diff --git a/tools/build_r82_from_release.sh b/tools/build_r82_from_release.sh
+index 1d11cba..1162ace 100755
+--- a/tools/build_r82_from_release.sh
++++ b/tools/build_r82_from_release.sh
+@@ -31,6 +31,11 @@ say "1 release rootfs"
+ KM=$W/rootfs/lib/modules/6.6.93
+ [ -f "$KM/extsw6764.ko" ] && [ -f "$KM/enet6764.ko" ] || die "release rootfs lacks the enet modules"
+ 
++MODS="bsp-6.6/compat:bcm_shim port66/r82wan:r82wan port66/sysport66:sysport66 port66/bootstate66:bootstate66
++	port66/reboot66:reboot6764 port66/vpcie66:vpcie66 port66/cascade66:cascade6764
++	port66/shim66:h30_bpm_live port66/shim66:h30_ubus_all port66/shim66:h30_irqgate"
++for s in $MODS; do rm -f "$KM/${s#*:}.ko"; done
++
+ say "2 symbol CRCs of the release kernel"
+ "$BUN" "$H" fit-kernel "$REL_ITB" "$W/kernel.lzma"
+ "$XZ" --format=lzma -dc "$W/kernel.lzma" > "$W/Image"
+@@ -38,16 +43,26 @@ say "2 symbol CRCs of the release kernel"
+ rm -f "$W/kernel.lzma"
+ 
+ say "3 modules"
+-for s in r82wan:port66/r82wan sysport66:port66/sysport66 bootstate66:port66/bootstate66 bcm_shim:bsp-6.6/compat; do
+-	m=${s%%:*}
+-	rm -rf "${W:?}/$m"; cp -r "$R/${s#*:}" "$W/$m"
+-	make -s -C "$KSRC" O="$KBUILD" ARCH=arm CROSS_COMPILE="$TC" M="$W/$m" \
+-		KBUILD_EXTRA_SYMBOLS="$W/Module.symvers" -j"$JOBS" modules
+-	"${TC}strip" --strip-debug "$W/$m/$m.ko"
++rm -rf "$W/src"; mkdir -p "$W/src"
++cp -r "$R/port66" "$R/bsp-6.6" "$W/src/"
++: > "$W/src/bsp-6.6/compat/Module.symvers"
++done_dirs='' kos=''
++for s in $MODS; do
++	d=$W/src/${s%%:*}
++	case " $done_dirs " in
++	*" $d "*) ;;
++	*)
++		make -s -C "$KSRC" O="$KBUILD" ARCH=arm CROSS_COMPILE="$TC" M="$d" \
++			KBUILD_EXTRA_SYMBOLS="$W/Module.symvers $W/src/bsp-6.6/compat/Module.symvers" -j"$JOBS" modules
++		done_dirs="$done_dirs $d"
++		;;
++	esac
++	"${TC}strip" --strip-debug "$d/${s#*:}.ko"
++	kos="$kos $d/${s#*:}.ko"
+ done
+ # same vermagic, same struct module size, every import with a release CRC.
+-"$BUN" "$H" check-modules "$KM/reboot6764.ko" "$W/Module.symvers" "$W/r82wan/r82wan.ko" "$W/sysport66/sysport66.ko" \
+-	"$W/bootstate66/bootstate66.ko" "$W/bcm_shim/bcm_shim.ko"
++cat "$W/Module.symvers" "$W/src/bsp-6.6/compat/Module.symvers" > "$W/Module.symvers.build"
++"$BUN" "$H" check-modules "$KM/enet6764.ko" "$W/Module.symvers.build" $kos
+ 
+ say "4 device trees"
+ P=$R/kernel/port
+@@ -81,8 +96,7 @@ done
+ 
+ say "6 rootfs for every board"
+ O=$R/kernel/rootfs-overlay-release
+-install -m 0644 "$W/r82wan/r82wan.ko" "$W/sysport66/sysport66.ko" "$W/bootstate66/bootstate66.ko" \
+-	"$W/bcm_shim/bcm_shim.ko" "$KM/"
++install -m 0644 $kos "$KM/"
+ "$BUN" "$H" symvers "$W/Module.symvers.final" "$W/Image" "$KM"
+ rm -f "$W/Image"
+ install -m 0755 "$O/lib/preinit/77_cudy_trial" "$O/lib/preinit/77_sysport66" "$O/lib/preinit/78_r82_wired" \
+-- 
+2.50.1 (Apple Git-155)
+
