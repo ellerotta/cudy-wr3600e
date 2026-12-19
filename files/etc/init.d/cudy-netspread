@@ -11,16 +11,20 @@ pin() {
 }
 
 start() {
+	if [ -x /etc/init.d/cudywrd ] && /etc/init.d/cudywrd enabled; then
+		logger -t cudy-netspread "cudywrd tunes the cores"
+		return 0
+	fi
 	n=0; while [ $n -lt 60 ] && ! pgrep -x wl0-kthrd >/dev/null; do sleep 1; n=$((n+1)); done
-	if grep -qE '[ ,]sysport66$' /proc/interrupts; then eth=0; else eth=1; fi
+	if grep -qE '[ ,]cudy-eth$' /proc/interrupts; then eth=0; else eth=1; fi
 	ncpu=$(grep -c '^processor' /proc/cpuinfo)
 	all=$(((1 << ncpu) - 1))
 	set --
 	c=0; while [ $c -lt "$ncpu" ]; do [ $c -eq "$eth" ] || set -- "$@" $c; c=$((c+1)); done
-	[ $# -ge 3 ] || { logger -t netspread "only $ncpu cpus, nothing spread"; return 0; }
+	[ $# -ge 3 ] || { logger -t cudy-netspread "only $ncpu cpus, nothing spread"; return 0; }
 	a=$(printf %x $((1 << $1))); b=$(printf %x $((1 << $2))); r=$(printf %x $((1 << $3)))
 	rps=$(printf %x $((all & ~(1 << eth))))
-	irq_to sysport66 "$(printf %x $((1 << eth)))"
+	irq_to cudy-eth "$(printf %x $((1 << eth)))"
 	irq_to wl0 "$a"; irq_to wlan_0_m2m1 "$b"; irq_to wlan_0_mlc "$r"
 	pin wl0-kthrd "$b"; pin wl0-scheduler "$b"
 	irq_to wl1 "$r"; irq_to wlan_1_m2m1 "$r"; irq_to wlan_1_mlc "$r"
@@ -28,5 +32,5 @@ start() {
 	for d in eth0 eth1 pppoe-wan wl0 wl1 br-lan; do
 		for q in /sys/class/net/"$d"/queues/rx-*/rps_cpus; do [ -w "$q" ] && echo "$rps" > "$q"; done
 	done
-	logger -t netspread "ethernet on cpu$eth; wl0 irq cpu$1, 5 GHz threads cpu$2, 2.4 GHz cpu$3, rps mask $rps"
+	logger -t cudy-netspread "ethernet on cpu$eth; wl0 irq cpu$1, 5 GHz threads cpu$2, 2.4 GHz cpu$3, rps mask $rps"
 }

@@ -1,0 +1,698 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 01:38:34 +0300
+Subject: [PATCH] rename: readable names for the modules, preinit hooks and
+ tools
+
+Modules: sysport66 -> cudy-eth, bootstate66 -> cudy-bootstate,
+r82wan -> cudy-e-wan, bcm_shim -> cudy-wifi-shim, vpcie66 -> cudy-vpcie,
+h30_bpm_live/h30_ubus_all/h30_irqgate -> cudy-wifi-bpm/-ubus/-irqgate,
+reboot6764 -> cudy-reboot, cascade6764 -> cudy-h-wan. The port's sources
+are unchanged; their Makefiles build the same objects under the new module
+names. Our three modules are renamed with their driver and log names.
+
+Preinit: 77_sysport66 -> 77_cudy_eth (reads cudy_wifi.settings.cudy_eth,
+and wifi66.settings.sysport66 from a settings volume that was not migrated
+yet), 78_r82_wired -> 78_cudy_e_wan. In the release rootfs the build
+renames wifi66 (init script and uci config) to cudy-wifi / cudy_wifi,
+wl66ctl, wl66-chan and wl66-apsta to cudy-wifi-ctl, -chan and -apsta,
+/usr/share/wl66 to /usr/share/cudy-wifi, and refuses a rootfs in which a
+file still uses one of the old names. enet6764, serdes6764, extsw6764 and
+leds-bca-cled keep their names: the release kernel's initramfs loads them.
+---
+ bsp-6.6/compat/Kbuild                         |  4 +-
+ .../lib/preinit/77_cudy_eth                   | 92 +++++++++++++++++++
+ .../lib/preinit/77_cudy_trial                 |  2 +-
+ .../lib/preinit/77_sysport66                  | 84 -----------------
+ .../preinit/{78_r82_wired => 78_cudy_e_wan}   | 27 ++----
+ .../lib/upgrade/platform.sh                   |  2 +-
+ port66/cascade66/Makefile                     |  3 +-
+ port66/cudy-bootstate/Kbuild                  |  2 +
+ .../cudy-bootstate.c}                         | 10 +-
+ port66/{bootstate66 => cudy-e-wan}/Kbuild     |  2 +-
+ .../r82wan.c => cudy-e-wan/cudy-e-wan.c}      | 12 +--
+ port66/{sysport66 => cudy-eth}/Kbuild         |  2 +-
+ .../sysport66.c => cudy-eth/cudy-eth.c}       |  4 +-
+ .../sysport66.h => cudy-eth/cudy-eth.h}       |  4 +-
+ port66/r82wan/Kbuild                          |  3 -
+ port66/reboot66/Makefile                      |  3 +-
+ port66/shim66/Makefile                        |  9 +-
+ port66/vpcie66/Kbuild                         |  3 +-
+ tools/build_r82_from_release.sh               | 66 +++++++++++--
+ tools/install/update-from-release.sh          |  4 +-
+ 20 files changed, 197 insertions(+), 141 deletions(-)
+ create mode 100755 kernel/rootfs-overlay-release/lib/preinit/77_cudy_eth
+ delete mode 100755 kernel/rootfs-overlay-release/lib/preinit/77_sysport66
+ rename kernel/rootfs-overlay-release/lib/preinit/{78_r82_wired => 78_cudy_e_wan} (50%)
+ create mode 100644 port66/cudy-bootstate/Kbuild
+ rename port66/{bootstate66/bootstate66.c => cudy-bootstate/cudy-bootstate.c} (94%)
+ rename port66/{bootstate66 => cudy-e-wan}/Kbuild (60%)
+ rename port66/{r82wan/r82wan.c => cudy-e-wan/cudy-e-wan.c} (97%)
+ rename port66/{sysport66 => cudy-eth}/Kbuild (62%)
+ rename port66/{sysport66/sysport66.c => cudy-eth/cudy-eth.c} (99%)
+ rename port66/{sysport66/sysport66.h => cudy-eth/cudy-eth.h} (99%)
+ delete mode 100644 port66/r82wan/Kbuild
+
+diff --git a/bsp-6.6/compat/Kbuild b/bsp-6.6/compat/Kbuild
+index c03721d..11202b2 100644
+--- a/bsp-6.6/compat/Kbuild
++++ b/bsp-6.6/compat/Kbuild
+@@ -32,9 +32,9 @@
+ # 4.19 smoke builds; it is NOT part of the 6.6 wifi load path (its exports
+ # are _GPL, unusable by the Proprietary wl.ko — see SHIM_C_SUMMARY.md).
+ 
+-obj-m += bcm_shim.o
++obj-m += cudy-wifi-shim.o
+ 
+-bcm_shim-objs := shim_core.o cfg80211_compat.o wl_compat.o shim_hnd_gaps.o \
++cudy-wifi-shim-objs := shim_core.o cfg80211_compat.o wl_compat.o shim_hnd_gaps.o \
+ 		 shim_nvram.o shim_bcmlog.o shim_pcie.o shim_locks.o shim_alloc.o \
+ 		 shim_pci_driver.o shim_dma.o shim_netdev.o shim_skb.o shim_skb_fixture.o shim_skb_bridge_fixture.o \
+ 		 shim_wiphy.o shim_open_trace.o shim_cfg_events.o shim_skb_dispatch.o shim_genl_guard.o
+diff --git a/kernel/rootfs-overlay-release/lib/preinit/77_cudy_eth b/kernel/rootfs-overlay-release/lib/preinit/77_cudy_eth
+new file mode 100755
+index 0000000..148b47c
+--- /dev/null
++++ b/kernel/rootfs-overlay-release/lib/preinit/77_cudy_eth
+@@ -0,0 +1,92 @@
++#!/bin/sh
++
++cudy_eth_dev=80340400.systemport
++cudy_eth_old=/sys/bus/platform/drivers/sysport6764
++
++cudy_eth_log() { echo "cudy-eth: $*" > /dev/kmsg 2>/dev/null; }
++
++cudy_eth_enabled() {
++	cudy_eth_mnt=/tmp/.cudy-eth-cfg
++	cudy_eth_vol=
++	cudy_eth_val=
++	for cudy_eth_v in /sys/class/ubi/ubi*_*; do
++		[ "$(cat "$cudy_eth_v/name" 2>/dev/null)" = cudy66_data ] || continue
++		cudy_eth_vol=/dev/${cudy_eth_v##*/}
++		break
++	done
++	if [ -n "$cudy_eth_vol" ] && mkdir -p "$cudy_eth_mnt" && mount -t ubifs -o ro "$cudy_eth_vol" "$cudy_eth_mnt" 2>/dev/null; then
++		cudy_eth_cfg=$cudy_eth_mnt/upper/etc/config
++		if [ -f "$cudy_eth_cfg/cudy_wifi" ]; then
++			cudy_eth_val=$(uci -q -c "$cudy_eth_cfg" get cudy_wifi.settings.cudy_eth)
++		elif [ -f "$cudy_eth_cfg/wifi66" ]; then
++			cudy_eth_val=$(uci -q -c "$cudy_eth_cfg" get wifi66.settings.sysport66)
++		else
++			cudy_eth_val=$(uci -q get cudy_wifi.settings.cudy_eth)
++		fi
++		umount "$cudy_eth_mnt" 2>/dev/null
++	else
++		cudy_eth_val=$(uci -q get cudy_wifi.settings.cudy_eth)
++	fi
++	rmdir "$cudy_eth_mnt" 2>/dev/null
++	[ "$cudy_eth_val" != 0 ]
++}
++
++cudy_eth_wait() {
++	cudy_eth_n=$1
++	shift
++	until "$@"; do
++		[ "$cudy_eth_n" -gt 0 ] || return 1
++		sleep 1
++		cudy_eth_n=$((cudy_eth_n - 1))
++	done
++}
++cudy_eth_unbound() { [ ! -e "/sys/bus/platform/devices/$cudy_eth_dev/driver" ]; }
++cudy_eth_netdev() { [ -e "/sys/class/net/$cudy_eth_if" ]; }
++cudy_eth_param() { cat "/sys/module/enet6764/parameters/$1" 2>/dev/null; }
++
++cudy_eth_swap() {
++	cudy_eth_ko=/lib/modules/$(uname -r)/cudy-eth.ko
++
++	[ -f "$cudy_eth_ko" ] && [ -e "$cudy_eth_old/$cudy_eth_dev" ] || return 0
++	cudy_eth_split=$(cudy_eth_param split)
++	cudy_eth_wan=$(cudy_eth_param wan_port)
++	cudy_eth_serdes=$(cudy_eth_param serdes_port)
++	case "$cudy_eth_split:$cudy_eth_wan:$cudy_eth_serdes" in
++	[01]:[0-9]:[0-9] | [01]:[0-9]:-1) ;;
++	*)
++		cudy_eth_log "enet6764 parameters unreadable (split '$cudy_eth_split' wan_port '$cudy_eth_wan' serdes_port '$cudy_eth_serdes'), staying on sysport6764"
++		return 0
++		;;
++	esac
++	cudy_eth_if=eth1
++	[ "$cudy_eth_split" = 1 ] || cudy_eth_if=eth0
++	if ! cudy_eth_enabled; then
++		cudy_eth_log "off (cudy_wifi.settings.cudy_eth=0), staying on sysport6764"
++		return 0
++	fi
++	echo "$cudy_eth_dev" > "$cudy_eth_old/unbind" &
++	if ! cudy_eth_wait 10 cudy_eth_unbound; then
++		cudy_eth_log "unbinding $cudy_eth_dev from sysport6764 did not finish in 10 s; wired network may be down"
++		return 0
++	fi
++	if insmod "$cudy_eth_ko" split="$cudy_eth_split" wan_port="$cudy_eth_wan" serdes_port="$cudy_eth_serdes" 2>/dev/null; then
++		if cudy_eth_wait 10 cudy_eth_netdev; then
++			cudy_eth_log "datapath on cudy-eth (split $cudy_eth_split, wan port $cudy_eth_wan; off switch: cudy_wifi.settings.cudy_eth=0)"
++			return 0
++		fi
++		cudy_eth_log "no $cudy_eth_if from cudy-eth after 10 s; back to sysport6764"
++		rmmod cudy_eth 2>/dev/null
++	else
++		cudy_eth_log "cudy-eth.ko did not load (see dmesg); back to sysport6764"
++	fi
++	cudy_eth_drv=$(readlink "/sys/bus/platform/devices/$cudy_eth_dev/driver" 2>/dev/null) &&
++		echo "$cudy_eth_dev" > "/sys/bus/platform/drivers/${cudy_eth_drv##*/}/unbind"
++	echo "$cudy_eth_dev" > "$cudy_eth_old/bind"
++	if cudy_eth_wait 10 cudy_eth_netdev; then
++		cudy_eth_log "sysport6764 is back"
++	else
++		cudy_eth_log "sysport6764 did not come back: no $cudy_eth_if"
++	fi
++}
++
++boot_hook_add preinit_main cudy_eth_swap
+diff --git a/kernel/rootfs-overlay-release/lib/preinit/77_cudy_trial b/kernel/rootfs-overlay-release/lib/preinit/77_cudy_trial
+index c733079..073d255 100755
+--- a/kernel/rootfs-overlay-release/lib/preinit/77_cudy_trial
++++ b/kernel/rootfs-overlay-release/lib/preinit/77_cudy_trial
+@@ -20,7 +20,7 @@
+ # register with 0x20013434 and its stage marks; reading the register here
+ # would only show the port's own value.
+ 
+-cudy_trial_log() { echo "cudy66: trial: $*" > /dev/kmsg 2>/dev/null; }
++cudy_trial_log() { echo "cudy-trial: $*" > /dev/kmsg 2>/dev/null; }
+ 
+ cudy_trial() {
+ 	local run cur rr why
+diff --git a/kernel/rootfs-overlay-release/lib/preinit/77_sysport66 b/kernel/rootfs-overlay-release/lib/preinit/77_sysport66
+deleted file mode 100755
+index 43f6221..0000000
+--- a/kernel/rootfs-overlay-release/lib/preinit/77_sysport66
++++ /dev/null
+@@ -1,84 +0,0 @@
+-#!/bin/sh
+-
+-sp66_dev=80340400.systemport
+-sp66_old=/sys/bus/platform/drivers/sysport6764
+-
+-sp66_log() { echo "cudy66: sysport66: $*" > /dev/kmsg 2>/dev/null; }
+-
+-sp66_enabled() {
+-	sp66_cfg=/etc/config
+-	sp66_mnt=/tmp/.sysport66-cfg
+-	sp66_vol=
+-	for sp66_v in /sys/class/ubi/ubi*_*; do
+-		[ "$(cat "$sp66_v/name" 2>/dev/null)" = cudy66_data ] || continue
+-		sp66_vol=/dev/${sp66_v##*/}
+-		break
+-	done
+-	if [ -n "$sp66_vol" ] && mkdir -p "$sp66_mnt" && mount -t ubifs -o ro "$sp66_vol" "$sp66_mnt" 2>/dev/null; then
+-		[ -f "$sp66_mnt/upper/etc/config/wifi66" ] && sp66_cfg=$sp66_mnt/upper/etc/config
+-	fi
+-	sp66_val=$(uci -q -c "$sp66_cfg" get wifi66.settings.sysport66)
+-	umount "$sp66_mnt" 2>/dev/null
+-	rmdir "$sp66_mnt" 2>/dev/null
+-	[ "$sp66_val" != 0 ]
+-}
+-
+-sp66_wait() {
+-	sp66_n=$1
+-	shift
+-	until "$@"; do
+-		[ "$sp66_n" -gt 0 ] || return 1
+-		sleep 1
+-		sp66_n=$((sp66_n - 1))
+-	done
+-}
+-sp66_unbound() { [ ! -e "/sys/bus/platform/devices/$sp66_dev/driver" ]; }
+-sp66_netdev() { [ -e "/sys/class/net/$sp66_if" ]; }
+-sp66_param() { cat "/sys/module/enet6764/parameters/$1" 2>/dev/null; }
+-
+-sp66_swap() {
+-	sp66_ko=/lib/modules/$(uname -r)/sysport66.ko
+-
+-	[ -f "$sp66_ko" ] && [ -e "$sp66_old/$sp66_dev" ] || return 0
+-	sp66_split=$(sp66_param split)
+-	sp66_wan=$(sp66_param wan_port)
+-	sp66_serdes=$(sp66_param serdes_port)
+-	case "$sp66_split:$sp66_wan:$sp66_serdes" in
+-	[01]:[0-9]:[0-9] | [01]:[0-9]:-1) ;;
+-	*)
+-		sp66_log "enet6764 parameters unreadable (split '$sp66_split' wan_port '$sp66_wan' serdes_port '$sp66_serdes'), staying on sysport6764"
+-		return 0
+-		;;
+-	esac
+-	sp66_if=eth1
+-	[ "$sp66_split" = 1 ] || sp66_if=eth0
+-	if ! sp66_enabled; then
+-		sp66_log "off (wifi66.settings.sysport66=0), staying on sysport6764"
+-		return 0
+-	fi
+-	echo "$sp66_dev" > "$sp66_old/unbind" &
+-	if ! sp66_wait 10 sp66_unbound; then
+-		sp66_log "unbinding $sp66_dev from sysport6764 did not finish in 10 s; wired network may be down"
+-		return 0
+-	fi
+-	if insmod "$sp66_ko" split="$sp66_split" wan_port="$sp66_wan" serdes_port="$sp66_serdes" 2>/dev/null; then
+-		if sp66_wait 10 sp66_netdev; then
+-			sp66_log "datapath on sysport66 (split $sp66_split, wan port $sp66_wan; off switch: wifi66.settings.sysport66=0)"
+-			return 0
+-		fi
+-		sp66_log "no $sp66_if from sysport66 after 10 s; back to sysport6764"
+-		rmmod sysport66 2>/dev/null
+-	else
+-		sp66_log "sysport66.ko did not load (see dmesg); back to sysport6764"
+-	fi
+-	sp66_drv=$(readlink "/sys/bus/platform/devices/$sp66_dev/driver" 2>/dev/null) &&
+-		echo "$sp66_dev" > "/sys/bus/platform/drivers/${sp66_drv##*/}/unbind"
+-	echo "$sp66_dev" > "$sp66_old/bind"
+-	if sp66_wait 10 sp66_netdev; then
+-		sp66_log "sysport6764 is back"
+-	else
+-		sp66_log "sysport6764 did not come back: no $sp66_if"
+-	fi
+-}
+-
+-boot_hook_add preinit_main sp66_swap
+diff --git a/kernel/rootfs-overlay-release/lib/preinit/78_r82_wired b/kernel/rootfs-overlay-release/lib/preinit/78_cudy_e_wan
+similarity index 50%
+rename from kernel/rootfs-overlay-release/lib/preinit/78_r82_wired
+rename to kernel/rootfs-overlay-release/lib/preinit/78_cudy_e_wan
+index 7be6340..d9cd74e 100755
+--- a/kernel/rootfs-overlay-release/lib/preinit/78_r82_wired
++++ b/kernel/rootfs-overlay-release/lib/preinit/78_cudy_e_wan
+@@ -3,20 +3,13 @@
+ # BCM53134; jack "WAN" is switch port 3, LAN1-3 are ports 0-2. The SoC GPHY
+ # port that is the WAN on the WR3600 (R77) is not wired on this board.
+ #
+-# r82wan.ko puts port 3 into VLAN 2 (tagged towards the SoC) and ports 0-2
+-# into VLAN 1 (untagged), so eth1 keeps carrying the LAN exactly as on the
+-# WR3600 and the WAN arrives as VLAN 2 on eth1. The VLAN device is named eth0,
+-# the name every script of this firmware uses for the WAN (netifd 'wan',
+-# nft rules, LEDs, eth0.N provider VLANs, pppoe over eth0); the unused GPHY
+-# netdev enet6764 created as eth0 is renamed to gphy0 first.
+-#
+ # Runs early in preinit so the window in which the switch still forwards
+ # between all ports (extsw6764 opens it any-to-any in the initramfs) is a few
+ # seconds of boot, before any service is up.
+ 
+-r82_log() { echo "cudy66: r82: $*" > /dev/kmsg 2>/dev/null; }
++cudy_e_wan_log() { echo "cudy-e-wan: $*" > /dev/kmsg 2>/dev/null; }
+ 
+-r82_wired() {
++cudy_e_wan() {
+ 	local M base mac last
+ 
+ 	case "$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)" in
+@@ -24,9 +17,9 @@ r82_wired() {
+ 	*) return 0 ;;
+ 	esac
+ 	M=/lib/modules/$(uname -r)
+-	[ -e /sys/class/net/eth1 ] || { r82_log "no eth1 (enet6764 split not loaded?); no WAN"; return 0; }
+-	if ! insmod "$M/r82wan.ko" 2>/dev/null; then
+-		r82_log "r82wan.ko failed (see dmesg); WAN not available"
++	[ -e /sys/class/net/eth1 ] || { cudy_e_wan_log "no eth1 (enet6764 split not loaded?); no WAN"; return 0; }
++	if ! insmod "$M/cudy-e-wan.ko" 2>/dev/null; then
++		cudy_e_wan_log "cudy-e-wan.ko failed (see dmesg); WAN not available"
+ 		return 0
+ 	fi
+ 	# factory WAN MAC = LAN MAC + 1 (stock R82 DT: mtd-mac-address-increment
+@@ -36,14 +29,14 @@ r82_wired() {
+ 	mac=${base%:*}:$last
+ 	if [ -e /sys/class/net/eth0 ] && [ ! -e /sys/class/net/eth0/lower_eth1 ]; then
+ 		ip link set dev eth0 down 2>/dev/null
+-		ip link set dev eth0 name gphy0 || { r82_log "cannot rename eth0; no WAN"; return 0; }
++		ip link set dev eth0 name gphy0 || { cudy_e_wan_log "cannot rename eth0; no WAN"; return 0; }
+ 	fi
+ 	ip link set dev eth1 up
+ 	ip link add link eth1 name eth0 type vlan id 2 ||
+-		{ r82_log "cannot create the WAN VLAN device; no WAN"; return 0; }
+-	ip link set dev eth0 address "$mac" || r82_log "cannot set the WAN MAC $mac"
++		{ cudy_e_wan_log "cannot create the WAN VLAN device; no WAN"; return 0; }
++	ip link set dev eth0 address "$mac" || cudy_e_wan_log "cannot set the WAN MAC $mac"
+ 	ip link set dev eth0 up
+-	r82_log "WAN = switch port 3 as eth0 (eth1 VLAN 2, $mac), LAN1-3 = eth1"
++	cudy_e_wan_log "WAN = switch port 3 as eth0 (eth1 VLAN 2, $mac), LAN1-3 = eth1"
+ }
+ 
+-boot_hook_add preinit_main r82_wired
++boot_hook_add preinit_main cudy_e_wan
+diff --git a/kernel/rootfs-overlay-release/lib/upgrade/platform.sh b/kernel/rootfs-overlay-release/lib/upgrade/platform.sh
+index a412530..477869e 100755
+--- a/kernel/rootfs-overlay-release/lib/upgrade/platform.sh
++++ b/kernel/rootfs-overlay-release/lib/upgrade/platform.sh
+@@ -55,7 +55,7 @@ EOT
+ cudy_prepare_for_stage2() {
+ 	local now
+ 	if [ ! -e /proc/bootstate/reset_reason ]; then
+-		set -- /lib/modules/*/bootstate66.ko
++		set -- /lib/modules/*/cudy-bootstate.ko
+ 		insmod "$1" 2>/dev/null || logger -t sysupgrade "cudy: insmod $1 failed, the upgrade will stop before it writes"
+ 	fi
+ 	now=$(cut -d. -f1 /proc/uptime)
+diff --git a/port66/cascade66/Makefile b/port66/cascade66/Makefile
+index 3e3022f..4a49c2b 100644
+--- a/port66/cascade66/Makefile
++++ b/port66/cascade66/Makefile
+@@ -1 +1,2 @@
+-obj-m += cascade6764.o
++obj-m += cudy-h-wan.o
++cudy-h-wan-y := cascade6764.o
+diff --git a/port66/cudy-bootstate/Kbuild b/port66/cudy-bootstate/Kbuild
+new file mode 100644
+index 0000000..fa6bbcf
+--- /dev/null
++++ b/port66/cudy-bootstate/Kbuild
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0
++obj-m += cudy-bootstate.o
+diff --git a/port66/bootstate66/bootstate66.c b/port66/cudy-bootstate/cudy-bootstate.c
+similarity index 94%
+rename from port66/bootstate66/bootstate66.c
+rename to port66/cudy-bootstate/cudy-bootstate.c
+index e17e27d..af06c11 100644
+--- a/port66/bootstate66/bootstate66.c
++++ b/port66/cudy-bootstate/cudy-bootstate.c
+@@ -1,5 +1,5 @@
+ // SPDX-License-Identifier: GPL-2.0
+-#define pr_fmt(fmt) "bootstate66: " fmt
++#define pr_fmt(fmt) "cudy-bootstate: " fmt
+ 
+ #include <linux/io.h>
+ #include <linux/kernel.h>
+@@ -112,7 +112,7 @@ static int word_show(struct seq_file *m, void *v)
+ 	return 0;
+ }
+ 
+-static int __init bootstate66_init(void)
++static int __init cudy_bootstate_init(void)
+ {
+ 	int ret = -ENOMEM;
+ 
+@@ -145,15 +145,15 @@ err_unmap:
+ 	return ret;
+ }
+ 
+-static void __exit bootstate66_exit(void)
++static void __exit cudy_bootstate_exit(void)
+ {
+ 	remove_proc_subtree("bootstate", NULL);
+ 	iounmap(rs_reg);
+ 	iounmap(rr_reg);
+ }
+ 
+-module_init(bootstate66_init);
+-module_exit(bootstate66_exit);
++module_init(cudy_bootstate_init);
++module_exit(cudy_bootstate_exit);
+ 
+ MODULE_DESCRIPTION("BCM6764 boot-state word as /proc/bootstate (stock semantics)");
+ MODULE_LICENSE("GPL");
+diff --git a/port66/bootstate66/Kbuild b/port66/cudy-e-wan/Kbuild
+similarity index 60%
+rename from port66/bootstate66/Kbuild
+rename to port66/cudy-e-wan/Kbuild
+index 2e23248..921cef6 100644
+--- a/port66/bootstate66/Kbuild
++++ b/port66/cudy-e-wan/Kbuild
+@@ -1,2 +1,2 @@
+ # SPDX-License-Identifier: GPL-2.0
+-obj-m += bootstate66.o
++obj-m += cudy-e-wan.o
+diff --git a/port66/r82wan/r82wan.c b/port66/cudy-e-wan/cudy-e-wan.c
+similarity index 97%
+rename from port66/r82wan/r82wan.c
+rename to port66/cudy-e-wan/cudy-e-wan.c
+index ae6be9b..3bb9181 100644
+--- a/port66/r82wan/r82wan.c
++++ b/port66/cudy-e-wan/cudy-e-wan.c
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
+ /*
+- * r82wan - WAN/LAN separation on the external BCM53134 for the Cudy WR3600E
++ * cudy-e-wan - WAN/LAN separation on the external BCM53134 for the Cudy WR3600E
+  * (board BCM96764/R82).
+  *
+  * On the WR3600 (R77) the WAN jack is the SoC's internal GPHY (SF2 port 0) and
+@@ -38,7 +38,7 @@
+ #include <linux/delay.h>
+ #include <linux/mutex.h>
+ 
+-#define DRV "r82wan"
++#define DRV "cudy-e-wan"
+ 
+ extern int sf2_mdio_read(int phy_addr, int reg);
+ extern int sf2_mdio_write(int phy_addr, int reg, u16 val);
+@@ -249,7 +249,7 @@ static int fast_age(void)
+ 	return ret;
+ }
+ 
+-static int __init r82wan_init(void)
++static int __init cudy_e_wan_init(void)
+ {
+ 	u32 wan = BIT(wan_port), imp = BIT(IMP_PORT), v, vc0, vc1, vc4, vc5;
+ 	int i, ret;
+@@ -345,12 +345,12 @@ fail:
+ 	return ret;
+ }
+ 
+-static void __exit r82wan_exit(void)
++static void __exit cudy_e_wan_exit(void)
+ {
+ }
+ 
+-module_init(r82wan_init);
+-module_exit(r82wan_exit);
++module_init(cudy_e_wan_init);
++module_exit(cudy_e_wan_exit);
+ MODULE_DESCRIPTION("Cudy WR3600E (R82): WAN on BCM53134 port 3 via 802.1Q");
+ MODULE_LICENSE("GPL");
+ MODULE_SOFTDEP("pre: enet6764 extsw6764");
+diff --git a/port66/sysport66/Kbuild b/port66/cudy-eth/Kbuild
+similarity index 62%
+rename from port66/sysport66/Kbuild
+rename to port66/cudy-eth/Kbuild
+index e520add..4bc097a 100644
+--- a/port66/sysport66/Kbuild
++++ b/port66/cudy-eth/Kbuild
+@@ -1,2 +1,2 @@
+ # SPDX-License-Identifier: GPL-2.0
+-obj-m += sysport66.o
++obj-m += cudy-eth.o
+diff --git a/port66/sysport66/sysport66.c b/port66/cudy-eth/cudy-eth.c
+similarity index 99%
+rename from port66/sysport66/sysport66.c
+rename to port66/cudy-eth/cudy-eth.c
+index 5b6bc61..92ef6a1 100644
+--- a/port66/sysport66/sysport66.c
++++ b/port66/cudy-eth/cudy-eth.c
+@@ -25,9 +25,9 @@
+ #include <linux/workqueue.h>
+ #include <asm/unaligned.h>
+ 
+-#include "sysport66.h"
++#include "cudy-eth.h"
+ 
+-#define DRV_NAME		"sysport66"
++#define DRV_NAME		"cudy-eth"
+ 
+ static int split = 1;
+ module_param(split, int, 0444);
+diff --git a/port66/sysport66/sysport66.h b/port66/cudy-eth/cudy-eth.h
+similarity index 99%
+rename from port66/sysport66/sysport66.h
+rename to port66/cudy-eth/cudy-eth.h
+index 0bdc037..0e54f3a 100644
+--- a/port66/sysport66/sysport66.h
++++ b/port66/cudy-eth/cudy-eth.h
+@@ -1,6 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+-#ifndef _SYSPORT66_H
+-#define _SYSPORT66_H
++#ifndef _CUDY_ETH_H
++#define _CUDY_ETH_H
+ 
+ #include <linux/bits.h>
+ 
+diff --git a/port66/r82wan/Kbuild b/port66/r82wan/Kbuild
+deleted file mode 100644
+index e27cf33..0000000
+--- a/port66/r82wan/Kbuild
++++ /dev/null
+@@ -1,3 +0,0 @@
+-# SPDX-License-Identifier: GPL-2.0
+-# WR3600E (R82): WAN on BCM53134 port 3 via 802.1Q (see r82wan.c)
+-obj-m += r82wan.o
+diff --git a/port66/reboot66/Makefile b/port66/reboot66/Makefile
+index f98194f..b1126ef 100644
+--- a/port66/reboot66/Makefile
++++ b/port66/reboot66/Makefile
+@@ -1 +1,2 @@
+-obj-m += reboot6764.o
++obj-m += cudy-reboot.o
++cudy-reboot-y := reboot6764.o
+diff --git a/port66/shim66/Makefile b/port66/shim66/Makefile
+index 3c679ed..0b7d5de 100644
+--- a/port66/shim66/Makefile
++++ b/port66/shim66/Makefile
+@@ -10,12 +10,15 @@
+ # h30_*_probe/observe/lookup modules are diagnostics only; the release loads
+ # h30_bpm_live, h30_ubus_all, h30_ubus_probe and h30_irqgate.
+ 
+-obj-m += h30_bpm_live.o
++obj-m += cudy-wifi-bpm.o
++cudy-wifi-bpm-y := h30_bpm_live.o
+ obj-m += h30_xpm_observe.o
+ obj-m += h30_ubus_probe.o
+-obj-m += h30_ubus_all.o
++obj-m += cudy-wifi-ubus.o
++cudy-wifi-ubus-y := h30_ubus_all.o
+ obj-m += h30_rx_snapshot.o
+ obj-m += h30_lookup_probe.o
+-obj-m += h30_irqgate.o
++obj-m += cudy-wifi-irqgate.o
++cudy-wifi-irqgate-y := h30_irqgate.o
+ 
+ ccflags-y += -I$(src)/../../bsp-6.6/compat
+diff --git a/port66/vpcie66/Kbuild b/port66/vpcie66/Kbuild
+index a9487a3..3bf02ab 100644
+--- a/port66/vpcie66/Kbuild
++++ b/port66/vpcie66/Kbuild
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: GPL-2.0
+ obj-m += wlprobe66.o
+-obj-m += vpcie66.o
++obj-m += cudy-vpcie.o
++cudy-vpcie-y := vpcie66.o
+ 
+ ccflags-y += -Wall
+ 
+diff --git a/tools/build_r82_from_release.sh b/tools/build_r82_from_release.sh
+index 1162ace..c1bfd06 100755
+--- a/tools/build_r82_from_release.sh
++++ b/tools/build_r82_from_release.sh
+@@ -31,10 +31,14 @@ say "1 release rootfs"
+ KM=$W/rootfs/lib/modules/6.6.93
+ [ -f "$KM/extsw6764.ko" ] && [ -f "$KM/enet6764.ko" ] || die "release rootfs lacks the enet modules"
+ 
+-MODS="bsp-6.6/compat:bcm_shim port66/r82wan:r82wan port66/sysport66:sysport66 port66/bootstate66:bootstate66
+-	port66/reboot66:reboot6764 port66/vpcie66:vpcie66 port66/cascade66:cascade6764
+-	port66/shim66:h30_bpm_live port66/shim66:h30_ubus_all port66/shim66:h30_irqgate"
+-for s in $MODS; do rm -f "$KM/${s#*:}.ko"; done
++MODS="bsp-6.6/compat:cudy-wifi-shim port66/cudy-e-wan:cudy-e-wan port66/cudy-eth:cudy-eth
++	port66/cudy-bootstate:cudy-bootstate port66/reboot66:cudy-reboot port66/vpcie66:cudy-vpcie
++	port66/cascade66:cudy-h-wan port66/shim66:cudy-wifi-bpm port66/shim66:cudy-wifi-ubus port66/shim66:cudy-wifi-irqgate"
++OLD_MODS="bcm_shim reboot6764 vpcie66 cascade6764 h30_bpm_live h30_ubus_all h30_irqgate"
++for m in $OLD_MODS; do
++	[ -f "$KM/$m.ko" ] || die "release rootfs lacks $m.ko"
++	rm -f "$KM/$m.ko"
++done
+ 
+ say "2 symbol CRCs of the release kernel"
+ "$BUN" "$H" fit-kernel "$REL_ITB" "$W/kernel.lzma"
+@@ -99,7 +103,7 @@ O=$R/kernel/rootfs-overlay-release
+ install -m 0644 $kos "$KM/"
+ "$BUN" "$H" symvers "$W/Module.symvers.final" "$W/Image" "$KM"
+ rm -f "$W/Image"
+-install -m 0755 "$O/lib/preinit/77_cudy_trial" "$O/lib/preinit/77_sysport66" "$O/lib/preinit/78_r82_wired" \
++install -m 0755 "$O/lib/preinit/77_cudy_trial" "$O/lib/preinit/77_cudy_eth" "$O/lib/preinit/78_cudy_e_wan" \
+ 	"$W/rootfs/lib/preinit/"
+ install -m 0755 "$O/etc/uci-defaults/95-cudy-r82-leds" "$W/rootfs/etc/uci-defaults/"
+ install -m 0755 "$O/usr/sbin/cudy-trial-keep" "$W/rootfs/usr/sbin/"
+@@ -112,11 +116,14 @@ install -m 0755 "$O/lib/upgrade/platform.sh" "$W/rootfs/lib/upgrade/"
+ # remains disabled); netspread, which spreads IRQs and RPS over the 4 cores.
+ F=$R/kernel/rootfs-overlay-r82
+ [ -d "$F" ] || die "$F missing (build.sh copies files/ there)"
+-install -m 0755 "$F/etc/init.d/wifi66" "$W/rootfs/etc/init.d/wifi66"
++install -m 0755 "$F/etc/init.d/cudy-wifi" "$W/rootfs/etc/init.d/cudy-wifi"
++ln -s ../init.d/cudy-wifi "$W/rootfs/etc/rc.d/S18cudy-wifi"
++ln -s ../init.d/cudy-wifi "$W/rootfs/etc/rc.d/K92cudy-wifi"
+ mv "$W/rootfs/etc/init.d/dnsmasq" "$W/rootfs/etc/dnsmasq.init.openwrt"
+ install -m 0755 "$F/etc/init.d/dnsmasq" "$W/rootfs/etc/init.d/dnsmasq"
+-install -m 0755 "$F/etc/init.d/netspread" "$W/rootfs/etc/init.d/netspread"
+-ln -sf ../init.d/netspread "$W/rootfs/etc/rc.d/S99netspread"
++install -m 0755 "$F/etc/init.d/cudy-netspread" "$W/rootfs/etc/init.d/cudy-netspread"
++ln -s ../init.d/cudy-netspread "$W/rootfs/etc/rc.d/S99cudy-netspread"
++install -m 0755 "$F/etc/uci-defaults/90-cudy-rename" "$W/rootfs/etc/uci-defaults/"
+ # podkop dropped its sota_* commands; the release crontab still calls them
+ sed -i '/podkop sota_/d' "$W/rootfs/etc/crontabs/root"
+ : > "$W/dropped.list"
+@@ -132,6 +139,42 @@ for d in /usr/lib/podkop /www/luci-static/resources/view/podkop; do
+ 	rm -rf "${W:?}/rootfs$d"
+ 	echo "$d" >> "$W/dropped.list"
+ done
++for f in /etc/init.d/wifi66 /etc/rc.d/S18wifi66 /etc/config/wifi66 /usr/bin/wl66ctl \
++	/usr/sbin/wl66-chan /usr/sbin/wl66-apsta /usr/share/wl66 /usr/share/wl66/extender-dhcp.script; do
++	[ -e "$W/rootfs$f" ] || [ -L "$W/rootfs$f" ] || die "release rootfs lacks $f"
++	echo "$f" >> "$W/dropped.list"
++done
++for m in $OLD_MODS; do echo "/lib/modules/6.6.93/$m.ko" >> "$W/dropped.list"; done
++echo ../init.d/wifi66 >> "$W/dropped.list"
++rm -f "$W/rootfs/etc/init.d/wifi66" "$W/rootfs/etc/rc.d/S18wifi66"
++RENAME='s#/sys/module/bcm_shim/#/sys/module/cudy_wifi_shim/#g
++s#wifi66\.settings\.sysport66#cudy_wifi.settings.cudy_eth#g
++s#wifi66\.settings\.#cudy_wifi.settings.#g
++s#/etc/config/wifi66#/etc/config/cudy_wifi#g
++s#^config wifi66 #config cudy_wifi #
++s#wl66ctl#cudy-wifi-ctl#g
++s#wl66-chan#cudy-wifi-chan#g
++s#wl66-apsta#cudy-wifi-apsta#g
++s#/usr/share/wl66/#/usr/share/cudy-wifi/#g
++s#wl66-extender#cudy-wifi-extender#g
++s#/var/run/wl66-#/var/run/cudy-wifi-#g
++s#\.wl66-reboot#.cudy-wifi-reboot#g
++s#wl66_#cudy_wifi_#g
++s#logger -t wl66 #logger -t cudy-wifi #g
++s#"wl66: #"cudy-wifi: #g
++s#\# wl66: #\# cudy-wifi: #g
++s#wifi66#cudy-wifi#g
++s#bcm_shim#cudy-wifi-shim#g
++s#cudy66: eth1 put back#cudy-lan-repair: eth1 put back#g'
++mv "$W/rootfs/etc/config/wifi66" "$W/rootfs/etc/config/cudy_wifi"
++mv "$W/rootfs/usr/bin/wl66ctl" "$W/rootfs/usr/bin/cudy-wifi-ctl"
++mv "$W/rootfs/usr/sbin/wl66-chan" "$W/rootfs/usr/sbin/cudy-wifi-chan"
++mv "$W/rootfs/usr/sbin/wl66-apsta" "$W/rootfs/usr/sbin/cudy-wifi-apsta"
++mv "$W/rootfs/usr/share/wl66" "$W/rootfs/usr/share/cudy-wifi"
++for f in etc/config/cudy_wifi usr/sbin/cudy-wifi-chan usr/sbin/cudy-wifi-apsta usr/share/cudy-wifi/extender-dhcp.script \
++	lib/netifd/wireless/mac80211.sh usr/sbin/cudy-lan-repair; do
++	sed -i "$RENAME" "$W/rootfs/$f"
++done
+ awk -v RS= -v ORS='\n\n' '$1 != "Package:" || ($2 != "podkop" && $2 != "luci-app-podkop")' \
+ 	"$W/rootfs/usr/lib/opkg/status" > "$W/status"
+ cat "$W/status" > "$W/rootfs/usr/lib/opkg/status"
+@@ -140,7 +183,14 @@ grep -q '^Package: sing-box$' "$W/rootfs/usr/lib/opkg/status" || die "sing-box l
+ sed -i -e "s/^version=.*/version=$VER/" \
+        -e "s#^wired=.*#wired=eth0 WAN + eth1 LAN (split=1); WR3600/R77: eth0 = SF2 P0 (internal GPHY), eth1 LAN1-4; WR3600H/R69: eth0 = SF2 P6 (2.5G cascade PHY); WR3600E/R82: eth0 = eth1 VLAN 2 (switch port 3), eth1 LAN1-3#" \
+        "$W/rootfs/etc/cudy-release"
++sed -i 's#^wifi=.* via bcm_shim$#wifi=stock wl.ko (Broadcom 4.19 blob) via cudy-wifi-shim#' "$W/rootfs/etc/cudy-release"
+ echo "boards=R77 R69 R82" >> "$W/rootfs/etc/cudy-release"
++OLD='(sysport66|bootstate66|vpcie66|wifi66|wl66)([^0-9]|$)|r82wan|bcm_shim|h30_(bpm_live|ubus_all|irqgate)|reboot6764|cascade6764|(^|[^-])netspread'
++if grep -rIlE "$OLD" "$W/rootfs" | sed "s#^$W/rootfs##" |
++	grep -vxE '/etc/uci-defaults/90-cudy-rename|/lib/preinit/77_cudy_eth|/usr/lib/opkg/.*' > "$W/old-names.list"; then
++	cat "$W/old-names.list"
++	die "files above still use the names before the rename"
++fi
+ echo "base=$REL_VER" >> "$W/rootfs/etc/cudy-release"
+ find "$W/rootfs" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+ "$MKSQ" "$W/rootfs" "$OUT/cudy-wr3600-rootfs.sq" -noappend -comp xz -b 262144 -all-root -no-xattrs >/dev/null
+diff --git a/tools/install/update-from-release.sh b/tools/install/update-from-release.sh
+index b5f943c..03b0942 100644
+--- a/tools/install/update-from-release.sh
++++ b/tools/install/update-from-release.sh
+@@ -30,7 +30,7 @@ REBOOT=${REBOOT:-yes}
+ UBIWRITE=${UBIWRITE:-/usr/bin/ubiwrite}
+ META_DIR=${META_DIR:-/usr/share/cudy}
+ COMMIT=${COMMIT:-yes}
+-BOOTSTATE_KO=${BOOTSTATE_KO:-/lib/modules/$(uname -r)/bootstate66.ko}
++BOOTSTATE_KO=${BOOTSTATE_KO:-/lib/modules/$(uname -r)/cudy-bootstate.ko}
+ BS=/proc/bootstate
+ LEB=126976
+ 
+@@ -142,7 +142,7 @@ if [ "$COMMIT" = no ]; then
+ 	committed_is_running
+ 	[ ! -e /tmp/cudy-trial ] || die "/tmp/cudy-trial exists: this boot is a trial boot; keep or leave it first"
+ 	if [ -e "$BS/reset_reason" ]; then
+-		[ -e "$BS/reset_reason_word" ] || die "$BS exists but is not bootstate66's (no reset_reason_word)"
++		[ -e "$BS/reset_reason_word" ] || die "$BS exists but is not cudy-bootstate's (no reset_reason_word)"
+ 	else
+ 		[ -f "$BOOTSTATE_KO" ] || die "no $BOOTSTATE_KO (set BOOTSTATE_KO=)"
+ 	fi
+-- 
+2.50.1 (Apple Git-155)
+
