@@ -32,6 +32,7 @@ function release(bootfs: Uint8Array | string) {
 	writeFileSync(join(d, "bootfs-wr3600e.itb"), bootfs);
 	writeFileSync(join(d, "rootfs-wr3600e.sq"), Buffer.alloc(1000, 1));
 	writeFileSync(join(d, "install-on-router.sh"), "#!/bin/sh\n");
+	for (const v of ["0.2.0", "0.0.0-dev.abc1234"]) writeFileSync(join(d, `cudy-wr3600e-sysupgrade-${v}.tar`), Buffer.alloc(2048, 2));
 	return d;
 }
 const base = {
@@ -61,7 +62,8 @@ describe("manifest", () => {
 		expect(m.base.commit).toMatch(/^[0-9a-f]{40}$/);
 		expect(buildSh).toContain(`PORT_COMMIT=${m.base.commit}`);
 		expect(m.base.release).toBe("v2026-11-24-pre");
-		expect(m.files.map((f) => f.name)).toEqual(["bootfs-wr3600e.itb", "rootfs-wr3600e.sq", "install-on-router.sh"]);
+		expect(m.files.map((f) => f.name)).toEqual(["bootfs-wr3600e.itb", "rootfs-wr3600e.sq", "install-on-router.sh", "cudy-wr3600e-sysupgrade-0.2.0.tar"]);
+		expect(m.files[3]).toMatchObject({ role: "sysupgrade", size: 2048 });
 		const rootfs = m.files[1];
 		expect(rootfs.size).toBe(1000);
 		expect(rootfs.sha256).toBe(createHash("sha256").update(Buffer.alloc(1000, 1)).digest("hex"));
@@ -78,9 +80,13 @@ describe("manifest", () => {
 	test("refuses a tag that does not match the version", async () => {
 		await expect(manifest({ ...base, tag: "v0.1.0", dir: release(goodBootfs) })).rejects.toThrow(/does not match/);
 	});
+	test("refuses a release without the sysupgrade tar of its version", async () => {
+		await expect(manifest({ ...base, version: "0.3.0", tag: undefined, dir: release(goodBootfs) })).rejects.toThrow(/cudy-wr3600e-sysupgrade-0\.3\.0\.tar/);
+	});
 	test("a dev build has no tag and an Unreleased changelog", async () => {
 		const m = await manifest({ ...base, version: "0.0.0-dev.abc1234", tag: undefined, dir: release(goodBootfs) });
 		expect(m.tag).toBeNull();
 		expect(m.changelog).toBe("- something in progress");
+		expect(m.files[3].name).toBe("cudy-wr3600e-sysupgrade-0.0.0-dev.abc1234.tar");
 	});
 });

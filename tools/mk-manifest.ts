@@ -17,10 +17,11 @@ import { parseArgs } from "node:util";
 export const FORMAT = 1;
 export const BOOTFS_MAX = 27 * 126976; // the loader does not boot a bigger bootfs
 export const DT_MODEL = "Broadcom BCM96764/R82";
-export const FILES = [
+export const files = (version: string) => [
 	{ name: "bootfs-wr3600e.itb", role: "bootfs" },
 	{ name: "rootfs-wr3600e.sq", role: "rootfs" },
 	{ name: "install-on-router.sh", role: "installer" },
+	{ name: `cudy-wr3600e-sysupgrade-${version}.tar`, role: "sysupgrade" },
 ] as const;
 
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -72,15 +73,15 @@ export async function manifest(o: ManifestInput) {
 	if (o.tag && o.tag !== `v${o.version}`) throw new Error(`tag ${o.tag} does not match version ${o.version}`);
 	if (!SEMVER.test(o.minCudywrd)) throw new Error(`min cudywrd "${o.minCudywrd}" is not x.y.z`);
 	if (!/^[0-9a-f]{40}$/.test(o.sourceCommit)) throw new Error("source commit must be a full sha1");
-	const files = [];
-	for (const f of FILES) {
+	const listed = [];
+	for (const f of files(o.version)) {
 		const path = join(o.dir, f.name);
 		const data = await Bun.file(path).bytes();
 		if (f.role === "bootfs") {
 			if (data.length > BOOTFS_MAX) throw new Error(`${f.name} is ${data.length} bytes, over 27 LEB`);
 			if (!new TextDecoder("latin1").decode(data).includes(DT_MODEL)) throw new Error(`${f.name} has no "${DT_MODEL}" device tree`);
 		}
-		files.push({ name: basename(path), role: f.role, size: statSync(path).size, sha256: createHash("sha256").update(data).digest("hex") });
+		listed.push({ name: basename(path), role: f.role, size: statSync(path).size, sha256: createHash("sha256").update(data).digest("hex") });
 	}
 	return {
 		format: FORMAT,
@@ -95,7 +96,7 @@ export async function manifest(o: ManifestInput) {
 		base: portBase(o.buildSh),
 		source: { repo: "https://github.com/ellerotta/cudy-wr3600e", commit: o.sourceCommit },
 		bootfs_max: BOOTFS_MAX,
-		files,
+		files: listed,
 		changelog: changelogFor(o.changelog, o.tag),
 	};
 }

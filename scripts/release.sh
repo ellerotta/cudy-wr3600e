@@ -6,8 +6,8 @@
 #   scripts/release.sh pack [TAG]      fill $WORK/release from $WORK/out
 #
 # pack writes bootfs-wr3600e.itb, rootfs-wr3600e.sq, install-on-router.sh,
-# manifest.json, manifest.json.sig and SHA256SUMS to $WORK/release, and the
-# release notes to $WORK/release-notes.md.
+# cudy-wr3600e-sysupgrade-VERSION.tar, manifest.json(.sig) and SHA256SUMS to
+# $WORK/release, and the release notes to $WORK/release-notes.md.
 #
 # The image has to be built with VER set to the same version (build.sh passes
 # it through to /etc/cudy-release); pack checks that.
@@ -52,7 +52,7 @@ usign() {
 }
 
 pack() { # [tag]
-	local tag=${1:-} ver f inside
+	local tag=${1:-} ver f inside built sys tar
 	ver=$(version "$tag")
 	[ -z "$tag" ] || [ -n "${OTA_SIGNING_KEY_FILE:-}" ] || die "a tagged release must be signed: set OTA_SIGNING_KEY_FILE"
 	for f in bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh; do
@@ -64,9 +64,22 @@ pack() { # [tag]
 	rm -rf "$REL"
 	mkdir -p "$REL"
 	cp "$OUT/bootfs-wr3600e.itb" "$OUT/rootfs-wr3600e.sq" "$OUT/install-on-router.sh" "$REL/"
+
+	built=$(TZ=UTC0 git -C "$HERE" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD)
+	sys=$WORK/sysupgrade tar=cudy-wr3600e-sysupgrade-$ver.tar
+	rm -rf "$sys"
+	mkdir -p "$sys"
+	cp "$OUT/bootfs-wr3600e.itb" "$sys/bootfs-release.itb"
+	cp "$OUT/rootfs-wr3600e.sq" "$sys/rootfs.sq"
+	(cd "$sys" && sha256sum bootfs-release.itb rootfs.sq > SHA256SUMS)
+	tar -C "$sys" --format=ustar --owner=0 --group=0 --numeric-owner --mode=0644 \
+		--mtime="@$(git -C "$HERE" show -s --format=%ct HEAD)" \
+		-cf "$REL/$tar" bootfs-release.itb rootfs.sq SHA256SUMS
+	rm -rf "$sys"
+
 	bun "$HERE/tools/mk-manifest.ts" "$REL" --version "$ver" ${tag:+--tag "$tag"} \
 		--source-commit "$(git -C "$HERE" rev-parse HEAD)" \
-		--built "$(TZ=UTC0 git -C "$HERE" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD)" \
+		--built "$built" \
 		--min-cudywrd "$MIN_CUDYWRD"
 	if [ -n "${OTA_SIGNING_KEY_FILE:-}" ]; then
 		usign -S -m "$REL/manifest.json" -s "$OTA_SIGNING_KEY_FILE" -x "$REL/manifest.json.sig"
@@ -76,7 +89,7 @@ pack() { # [tag]
 	else
 		echo "not signed (no OTA_SIGNING_KEY_FILE)"
 	fi
-	(cd "$REL" && sha256sum bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh manifest.json > SHA256SUMS)
+	(cd "$REL" && sha256sum bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh "$tar" manifest.json > SHA256SUMS)
 
 	{
 		bun -e "console.log((await Bun.file('$REL/manifest.json').json()).changelog)"
@@ -84,9 +97,12 @@ pack() { # [tag]
 
 ---
 
-Images for the Cudy WR3600E (board R82) only. Install with
-\`cudy-install.ts --no-commit\` from the tagged source, see INSTALL.md. Do not
-use the port's LuCI updater or \`cudy-update install\` on a WR3600E.
+Images for the Cudy WR3600E (board R82) only. \`$tar\` holds both images in
+one file. From stock, install it with \`cudy-install.ts --no-commit\` from the
+tagged source. A WR3600E that already runs one of our images with the
+one-file support takes it through LuCI's "Flash new firmware" or
+\`sysupgrade\`, as a one-time trial boot. See INSTALL.md. Do not use the
+port's GitHub updater page or \`cudy-update install\` on a WR3600E.
 
 \`manifest.json\` lists every file with size and sha256 and is signed with
 usign (\`manifest.json.sig\`, key \`keys/ota.pub\`, fingerprint
