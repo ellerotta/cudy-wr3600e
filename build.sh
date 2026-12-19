@@ -1,5 +1,6 @@
 #!/bin/bash
-# Build the Cudy WR3600E (BCM96764/R82) images on top of the community port.
+# Build the Cudy WR3600 (R77), WR3600H (R69) and WR3600E (R82) images on top of
+# the community port: one rootfs for all three, a bootfs per board.
 #
 #   ./build.sh            fetch + prepare + tools + images
 #   ./build.sh fetch      download the port's release, kernel, toolchain and
@@ -10,7 +11,7 @@
 #                         unpack the toolchain, prepare the 6.6.93 kernel tree
 #   ./build.sh images     run the port's tools/build_r82_from_release.sh
 #
-# Output: $WORK/out/{bootfs-wr3600e.itb,rootfs-wr3600e.sq,cudy-install.ts,
+# Output: $WORK/out/{cudy-wr3600-bootfs-{r77,r69,r82}.itb,cudy-wr3600-rootfs.sq,cudy-install.ts,
 # install-on-router.sh,SHA256SUMS}. Builds the same bytes twice in a row.
 #
 # Needs: bash, git, curl, make, a host C compiler, bun, sha256sum, GNU
@@ -130,5 +131,5 @@ prepare) prepare ;;
 tools) tools ;;
 images) images ;;
 all) fetch; prepare; tools; images ;;
-*) sed -n '2,17p' "$0"; exit 2 ;;
+*) sed -n '2,18p' "$0"; exit 2 ;;
 esac

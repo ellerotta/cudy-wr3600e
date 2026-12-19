@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 01:25:35 +0300
+Subject: [PATCH] tools: a bootfs per board and one rootfs for the WR3600,
+ WR3600H and WR3600E
+
+The release kernel and initramfs already handle all three boards; only
+the device tree differs. The build now writes cudy-wr3600-bootfs-r77.itb
+(the release bootfs as published), -r69.itb (the port's R69 device tree
+with its model set to Broadcom BCM96764/R69, the only change) and
+-r82.itb, each checked against the release FIT and the 27 LEB limit, and
+one cudy-wr3600-rootfs.sq for all of them.
+---
+ tools/build_r82_from_release.sh | 59 +++++++++++++++++++--------------
+ 1 file changed, 35 insertions(+), 24 deletions(-)
+
+diff --git a/tools/build_r82_from_release.sh b/tools/build_r82_from_release.sh
+index 7a07423..1d11cba 100755
+--- a/tools/build_r82_from_release.sh
++++ b/tools/build_r82_from_release.sh
+@@ -1,10 +1,5 @@
+ #!/bin/bash
+ # ---------------------------------------------------------------------------
+-# WR3600E (board BCM96764/R82) images, built ON TOP OF a published release:
+-#
+-#   bootfs-wr3600e.itb   the release kernel+initramfs, byte for byte, with the
+-#                        R82 device tree (kernel/port/fdt_96764SV1-66-R82.dts)
+-#
+ # Inputs (env): REL_ITB REL_SQ (release files), KSRC KBUILD (prepared kernel
+ # tree, `make modules_prepare` done), TC (cross prefix), DTC MKSQ UNSQ (host
+ # build.sh of github.com/ellerotta/cudy-wr3600e, which keeps them as the
+@@ -54,23 +49,37 @@ done
+ "$BUN" "$H" check-modules "$KM/reboot6764.ko" "$W/Module.symvers" "$W/r82wan/r82wan.ko" "$W/sysport66/sysport66.ko" \
+ 	"$W/bootstate66/bootstate66.ko" "$W/bcm_shim/bcm_shim.ko"
+ 
+-say "4 R82 device tree"
+-"$DTC" -I dts -O dtb -q -o "$W/fdt-r82.dtb" "$R/kernel/port/fdt_96764SV1-66-R82.dts"
+-cmp -s "$W/fdt-r82.dtb" "$R/kernel/port/fdt_96764SV1-66-R82.dtb" || die "R82 .dts and .dtb in the tree differ"
+-grep -aq 'Broadcom BCM96764/R82' "$W/fdt-r82.dtb" || die "R82 dtb has the wrong model"
++say "4 device trees"
++P=$R/kernel/port
++cp "$P/fdt_96764SV1-66.dtb" "$W/fdt-r77.dtb"
++"$DTC" -I dtb -O dts -q "$P/fdt_96764SV1-66-R69.dtb" > "$W/r69-port.dts"
++sed 's#^\tmodel = "Broadcom BCM96764/R77";$#\tmodel = "Broadcom BCM96764/R69";#' "$W/r69-port.dts" > "$W/r69.dts"
++[ "$(diff "$W/r69-port.dts" "$W/r69.dts" | grep -c '^[<>]')" = 2 ] || die "R69 dtb: the model line was not the only change"
++"$DTC" -I dts -O dtb -q -o "$W/fdt-r69.dtb" "$W/r69.dts"
++"$DTC" -I dtb -O dts -q "$W/fdt-r69.dtb" | cmp -s - "$W/r69.dts" || die "R69 dtb does not decompile to its source"
++"$DTC" -I dts -O dtb -q -o "$W/fdt-r82.dtb" "$P/fdt_96764SV1-66-R82.dts"
++cmp -s "$W/fdt-r82.dtb" "$P/fdt_96764SV1-66-R82.dtb" || die "R82 .dts and .dtb in the tree differ"
++for b in r77 r69 r82; do
++	B=$(echo "$b" | tr a-z A-Z)
++	grep -aq "Broadcom BCM96764/$B" "$W/fdt-$b.dtb" || die "$B dtb has the wrong model"
++done
+ 
+-say "5 bootfs-wr3600e.itb"
+-# Decompile the release FIT, put the R82 dtb into the fdt image and its sha256
+-# into that image's hash node. The kernel image node stays byte-identical.
++say "5 bootfs per board"
++cp "$REL_ITB" "$OUT/cudy-wr3600-bootfs-r77.itb"
+ "$DTC" -I dtb -O dts -q "$REL_ITB" > "$W/rel.its"
+-"$BUN" "$H" fit-its "$W/rel.its" "$W/fdt-r82.dtb" "$W/r82.its"
+-"$DTC" -I dts -O dtb -q -o "$OUT/bootfs-wr3600e.itb" "$W/r82.its"
+-"$BUN" "$H" fit-verify "$REL_ITB" "$OUT/bootfs-wr3600e.itb" "$W/fdt-r82.dtb"
+-bsz=$(stat -c%s "$OUT/bootfs-wr3600e.itb")
+-[ "$bsz" -le "$BOOTFS_MAX" ] || die "bootfs exceeds 27 LEB"
+-echo "bootfs-wr3600e.itb: $bsz bytes ($(( (bsz + 126975) / 126976 )) LEB)"
++for b in r69 r82; do
++	"$BUN" "$H" fit-its "$W/rel.its" "$W/fdt-$b.dtb" "$W/$b.its"
++	"$DTC" -I dts -O dtb -q -o "$OUT/cudy-wr3600-bootfs-$b.itb" "$W/$b.its"
++done
++for b in r77 r69 r82; do
++	f=cudy-wr3600-bootfs-$b.itb
++	"$BUN" "$H" fit-verify "$REL_ITB" "$OUT/$f" "$W/fdt-$b.dtb"
++	bsz=$(stat -c%s "$OUT/$f")
++	[ "$bsz" -le "$BOOTFS_MAX" ] || die "$f exceeds 27 LEB"
++	echo "$f: $bsz bytes ($(( (bsz + 126975) / 126976 )) LEB)"
++done
+ 
+-say "6 rootfs-wr3600e.sq"
++say "6 rootfs for every board"
+ O=$R/kernel/rootfs-overlay-release
+ install -m 0644 "$W/r82wan/r82wan.ko" "$W/sysport66/sysport66.ko" "$W/bootstate66/bootstate66.ko" \
+ 	"$W/bcm_shim/bcm_shim.ko" "$KM/"
+@@ -115,20 +124,22 @@ cat "$W/status" > "$W/rootfs/usr/lib/opkg/status"
+ grep -q '^Package: sing-box$' "$W/rootfs/usr/lib/opkg/status" || die "sing-box lost from opkg status"
+ ! grep -qE '^Package: (luci-app-)?podkop$' "$W/rootfs/usr/lib/opkg/status" || die "podkop still in opkg status"
+ sed -i -e "s/^version=.*/version=$VER/" \
+-       -e "s#^wired=.*#wired=eth0 WAN (SF2 P0, internal GPHY) + eth1 LAN1-4 (split=1); WR3600E/R82: eth0 = eth1 VLAN 2 (switch port 3), eth1 LAN1-3#" \
++       -e "s#^wired=.*#wired=eth0 WAN + eth1 LAN (split=1); WR3600/R77: eth0 = SF2 P0 (internal GPHY), eth1 LAN1-4; WR3600H/R69: eth0 = SF2 P6 (2.5G cascade PHY); WR3600E/R82: eth0 = eth1 VLAN 2 (switch port 3), eth1 LAN1-3#" \
+        "$W/rootfs/etc/cudy-release"
++echo "boards=R77 R69 R82" >> "$W/rootfs/etc/cudy-release"
+ echo "base=$REL_VER" >> "$W/rootfs/etc/cudy-release"
+ find "$W/rootfs" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+-"$MKSQ" "$W/rootfs" "$OUT/rootfs-wr3600e.sq" -noappend -comp xz -b 262144 -all-root -no-xattrs >/dev/null
++"$MKSQ" "$W/rootfs" "$OUT/cudy-wr3600-rootfs.sq" -noappend -comp xz -b 262144 -all-root -no-xattrs >/dev/null
+ "$UNSQ" -lls "$REL_SQ" | awk 'NR>3{print $1, $NF}' | sed 's#squashfs-root##' |
+ 	awk 'NR==FNR{d[$0]=1; next} !($2 in d)' "$W/dropped.list" - | sort > "$W/rel.list"
+-"$UNSQ" -lls "$OUT/rootfs-wr3600e.sq" | awk 'NR>3{print $1, $NF}' | sed 's#squashfs-root##' | sort > "$W/new.list"
++"$UNSQ" -lls "$OUT/cudy-wr3600-rootfs.sq" | awk 'NR>3{print $1, $NF}' | sed 's#squashfs-root##' | sort > "$W/new.list"
+ comm -23 "$W/rel.list" "$W/new.list" > "$W/missing.list"
+ [ ! -s "$W/missing.list" ] || { head "$W/missing.list"; die "repacked rootfs lost or changed entries"; }
+ echo "added: $(comm -13 "$W/rel.list" "$W/new.list" | tr '\n' ' ')"
+ echo "dropped: $(tr '\n' ' ' < "$W/dropped.list")"
+-echo "rootfs-wr3600e.sq: $(stat -c%s "$OUT/rootfs-wr3600e.sq") bytes"
++echo "cudy-wr3600-rootfs.sq: $(stat -c%s "$OUT/cudy-wr3600-rootfs.sq") bytes"
+ 
+ say "7 checksums"
+ cp "$R/tools/r82/cudy-install.ts" "$R/tools/install/install-on-router.sh" "$OUT/"
+-( cd "$OUT" && sha256sum bootfs-wr3600e.itb rootfs-wr3600e.sq cudy-install.ts install-on-router.sh > SHA256SUMS && cat SHA256SUMS )
++( cd "$OUT" && sha256sum cudy-wr3600-bootfs-r77.itb cudy-wr3600-bootfs-r69.itb cudy-wr3600-bootfs-r82.itb \
++	cudy-wr3600-rootfs.sq cudy-install.ts install-on-router.sh > SHA256SUMS && cat SHA256SUMS )
+-- 
+2.50.1 (Apple Git-155)
+

@@ -14,15 +14,20 @@ import { statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 
-export const FORMAT = 1;
+export const FORMAT = 2;
 export const BOOTFS_MAX = 27 * 126976; // the loader does not boot a bigger bootfs
-export const DT_MODEL = "Broadcom BCM96764/R82";
-export const files = (version: string) => [
-	{ name: "bootfs-wr3600e.itb", role: "bootfs" },
-	{ name: "rootfs-wr3600e.sq", role: "rootfs" },
-	{ name: "install-on-router.sh", role: "installer" },
-	{ name: `cudy-wr3600e-sysupgrade-${version}.tar`, role: "sysupgrade" },
+export const BOARDS = [
+	{ board: "R77", device: "Cudy WR3600", dt_model: "Broadcom BCM96764/R77" },
+	{ board: "R69", device: "Cudy WR3600H", dt_model: "Broadcom BCM96764/R69" },
+	{ board: "R82", device: "Cudy WR3600E", dt_model: "Broadcom BCM96764/R82" },
 ] as const;
+export const bootfsName = (board: string) => `cudy-wr3600-bootfs-${board.toLowerCase()}.itb`;
+export const files = (version: string): { name: string; role: string; board?: string }[] => [
+	...BOARDS.map((b) => ({ name: bootfsName(b.board), role: "bootfs", board: b.board })),
+	{ name: "cudy-wr3600-rootfs.sq", role: "rootfs" },
+	{ name: "install-on-router.sh", role: "installer" },
+	{ name: `cudy-wr3600-sysupgrade-${version}.tar`, role: "sysupgrade" },
+];
 
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
@@ -78,17 +83,21 @@ export async function manifest(o: ManifestInput) {
 		const path = join(o.dir, f.name);
 		const data = await Bun.file(path).bytes();
 		if (f.role === "bootfs") {
+			const model = BOARDS.find((b) => b.board === f.board)!.dt_model;
 			if (data.length > BOOTFS_MAX) throw new Error(`${f.name} is ${data.length} bytes, over 27 LEB`);
-			if (!new TextDecoder("latin1").decode(data).includes(DT_MODEL)) throw new Error(`${f.name} has no "${DT_MODEL}" device tree`);
+			const found = /Broadcom BCM96764\/R\d+/.exec(new TextDecoder("latin1").decode(data))?.[0];
+			if (found !== model) throw new Error(`${f.name} has the "${found ?? "no"}" device tree, not "${model}"`);
 		}
-		listed.push({ name: basename(path), role: f.role, size: statSync(path).size, sha256: createHash("sha256").update(data).digest("hex") });
+		listed.push({
+			name: basename(path), role: f.role, ...(f.board ? { board: f.board } : {}),
+			size: statSync(path).size, sha256: createHash("sha256").update(data).digest("hex"),
+		});
 	}
 	return {
 		format: FORMAT,
-		name: "cudy-wr3600e",
-		device: "Cudy WR3600E",
-		board: "R82",
-		dt_model: DT_MODEL,
+		name: "cudy-wr3600",
+		device: BOARDS.map((b) => b.device).join(", "),
+		boards: BOARDS.map((b) => ({ ...b, bootfs: bootfsName(b.board) })),
 		version: o.version,
 		tag: o.tag ?? null,
 		built: o.built,

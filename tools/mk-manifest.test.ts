@@ -27,19 +27,21 @@ Second.
 First.
 `;
 
-function release(bootfs: Uint8Array | string) {
+const bootfsOf = (board: string) => `....Broadcom BCM96764/${board}\0....`;
+function release(r82: Uint8Array | string = bootfsOf("R82"), r69: Uint8Array | string = bootfsOf("R69")) {
 	const d = mkdtempSync(join(dir, "rel-"));
-	writeFileSync(join(d, "bootfs-wr3600e.itb"), bootfs);
-	writeFileSync(join(d, "rootfs-wr3600e.sq"), Buffer.alloc(1000, 1));
+	writeFileSync(join(d, "cudy-wr3600-bootfs-r77.itb"), bootfsOf("R77"));
+	writeFileSync(join(d, "cudy-wr3600-bootfs-r69.itb"), r69);
+	writeFileSync(join(d, "cudy-wr3600-bootfs-r82.itb"), r82);
+	writeFileSync(join(d, "cudy-wr3600-rootfs.sq"), Buffer.alloc(1000, 1));
 	writeFileSync(join(d, "install-on-router.sh"), "#!/bin/sh\n");
-	for (const v of ["0.2.0", "0.0.0-dev.abc1234"]) writeFileSync(join(d, `cudy-wr3600e-sysupgrade-${v}.tar`), Buffer.alloc(2048, 2));
+	for (const v of ["0.2.0", "0.0.0-dev.abc1234"]) writeFileSync(join(d, `cudy-wr3600-sysupgrade-${v}.tar`), Buffer.alloc(2048, 2));
 	return d;
 }
 const base = {
 	version: "0.2.0", tag: "v0.2.0", sourceCommit: "a".repeat(40), built: "2026-12-08T00:00:00Z",
 	minCudywrd: "0.1.0", changelog: CHANGELOG, buildSh,
 };
-const goodBootfs = "....Broadcom BCM96764/R82\0....";
 
 describe("changelog", () => {
 	test("a tag gets exactly its own section", () => {
@@ -56,21 +58,28 @@ describe("changelog", () => {
 
 describe("manifest", () => {
 	test("lists every file with its real size and sha256, and the pinned port base", async () => {
-		const d = release(goodBootfs);
+		const d = release();
 		const m = await manifest({ ...base, dir: d });
-		expect(m.board).toBe("R82");
+		expect(m.boards.map((b) => `${b.board} ${b.bootfs}`)).toEqual([
+			"R77 cudy-wr3600-bootfs-r77.itb", "R69 cudy-wr3600-bootfs-r69.itb", "R82 cudy-wr3600-bootfs-r82.itb",
+		]);
 		expect(m.base.commit).toMatch(/^[0-9a-f]{40}$/);
 		expect(buildSh).toContain(`PORT_COMMIT=${m.base.commit}`);
 		expect(m.base.release).toBe("v2026-11-24-pre");
-		expect(m.files.map((f) => f.name)).toEqual(["bootfs-wr3600e.itb", "rootfs-wr3600e.sq", "install-on-router.sh", "cudy-wr3600e-sysupgrade-0.2.0.tar"]);
-		expect(m.files[3]).toMatchObject({ role: "sysupgrade", size: 2048 });
-		const rootfs = m.files[1];
+		expect(m.files.map((f) => f.name)).toEqual([
+			"cudy-wr3600-bootfs-r77.itb", "cudy-wr3600-bootfs-r69.itb", "cudy-wr3600-bootfs-r82.itb",
+			"cudy-wr3600-rootfs.sq", "install-on-router.sh", "cudy-wr3600-sysupgrade-0.2.0.tar",
+		]);
+		expect(m.files[1]).toMatchObject({ role: "bootfs", board: "R69" });
+		expect(m.files[5]).toMatchObject({ role: "sysupgrade", size: 2048 });
+		const rootfs = m.files[3];
 		expect(rootfs.size).toBe(1000);
 		expect(rootfs.sha256).toBe(createHash("sha256").update(Buffer.alloc(1000, 1)).digest("hex"));
 		expect(m.changelog).toBe("Second.");
 	});
-	test("refuses a WR3600 (R77) bootfs", async () => {
-		await expect(manifest({ ...base, dir: release("....Broadcom BCM96764/R77\0....") })).rejects.toThrow(/BCM96764\/R82/);
+	test("refuses a bootfs with another board's device tree", async () => {
+		await expect(manifest({ ...base, dir: release(bootfsOf("R77")) })).rejects.toThrow(/bootfs-r82\.itb has the "Broadcom BCM96764\/R77"/);
+		await expect(manifest({ ...base, dir: release(undefined, bootfsOf("R77")) })).rejects.toThrow(/bootfs-r69\.itb/);
 	});
 	test("refuses a bootfs the loader would not boot", async () => {
 		const big = Buffer.alloc(BOOTFS_MAX + 1);
@@ -78,15 +87,15 @@ describe("manifest", () => {
 		await expect(manifest({ ...base, dir: release(big) })).rejects.toThrow(/over 27 LEB/);
 	});
 	test("refuses a tag that does not match the version", async () => {
-		await expect(manifest({ ...base, tag: "v0.1.0", dir: release(goodBootfs) })).rejects.toThrow(/does not match/);
+		await expect(manifest({ ...base, tag: "v0.1.0", dir: release() })).rejects.toThrow(/does not match/);
 	});
 	test("refuses a release without the sysupgrade tar of its version", async () => {
-		await expect(manifest({ ...base, version: "0.3.0", tag: undefined, dir: release(goodBootfs) })).rejects.toThrow(/cudy-wr3600e-sysupgrade-0\.3\.0\.tar/);
+		await expect(manifest({ ...base, version: "0.3.0", tag: undefined, dir: release() })).rejects.toThrow(/cudy-wr3600-sysupgrade-0\.3\.0\.tar/);
 	});
 	test("a dev build has no tag and an Unreleased changelog", async () => {
-		const m = await manifest({ ...base, version: "0.0.0-dev.abc1234", tag: undefined, dir: release(goodBootfs) });
+		const m = await manifest({ ...base, version: "0.0.0-dev.abc1234", tag: undefined, dir: release() });
 		expect(m.tag).toBeNull();
 		expect(m.changelog).toBe("- something in progress");
-		expect(m.files[3].name).toBe("cudy-wr3600e-sysupgrade-0.0.0-dev.abc1234.tar");
+		expect(m.files[5].name).toBe("cudy-wr3600-sysupgrade-0.0.0-dev.abc1234.tar");
 	});
 });

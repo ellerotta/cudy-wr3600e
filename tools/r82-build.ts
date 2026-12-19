@@ -243,10 +243,11 @@ async function fitVerify(rel: string, neu: string, dtbPath: string) {
 	const sha = (x: Uint8Array) => createHash("sha256").update(x).digest();
 	const k = "/images/kernel:data";
 	if (!eq(a.get(k), b.get(k))) fail("kernel image changed");
-	if (!eq(b.get("/images/fdt_96764SV1:data"), dtb)) fail("fdt image is not the R82 dtb");
+	if (!eq(b.get("/images/fdt_96764SV1:data"), dtb)) fail(`fdt image is not ${dtbPath}`);
 	if (!eq(b.get("/images/fdt_96764SV1/hash-1:value"), sha(dtb))) fail("fdt hash is wrong");
 	if (!eq(b.get("/images/kernel/hash-1:value"), sha(b.get(k)!))) fail("kernel hash is wrong");
 	const diff = [...new Set([...a.keys(), ...b.keys()])].filter((x) => !eq(a.get(x), b.get(x))).sort();
+	if (!diff.length) return console.log("FIT: identical to the release");
 	if (diff.join() !== "/images/fdt_96764SV1/hash-1:value,/images/fdt_96764SV1:data") fail(`unexpected FIT changes: ${diff.join(", ")}`);
 	console.log("FIT: kernel data + hash identical to the release; only the fdt image and its hash differ");
 }

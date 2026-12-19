@@ -5,9 +5,10 @@
 #                                      1.2.3), or a dev version of HEAD
 #   scripts/release.sh pack [TAG]      fill $WORK/release from $WORK/out
 #
-# pack writes bootfs-wr3600e.itb, rootfs-wr3600e.sq, install-on-router.sh,
-# cudy-wr3600e-sysupgrade-VERSION.tar, manifest.json(.sig) and SHA256SUMS to
-# $WORK/release, and the release notes to $WORK/release-notes.md.
+# pack writes cudy-wr3600-bootfs-{r77,r69,r82}.itb, cudy-wr3600-rootfs.sq,
+# install-on-router.sh, cudy-wr3600-sysupgrade-VERSION.tar, manifest.json(.sig)
+# and SHA256SUMS to $WORK/release, and the release notes to
+# $WORK/release-notes.md.
 #
 # The image has to be built with VER set to the same version (build.sh passes
 # it through to /etc/cudy-release); pack checks that.
@@ -28,6 +29,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WORK=${WORK:-$HERE/work}
 OUT=$WORK/out REL=$WORK/release
 OTA_PUBKEY=${OTA_PUBKEY:-$HERE/keys/ota.pub}
+
+IMAGES="cudy-wr3600-bootfs-r77.itb cudy-wr3600-bootfs-r69.itb cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq"
 
 die() { printf 'release.sh: %s\n' "$*" >&2; exit 1; }
 
@@ -55,26 +58,26 @@ pack() { # [tag]
 	local tag=${1:-} ver f inside built sys tar
 	ver=$(version "$tag")
 	[ -z "$tag" ] || [ -n "${OTA_SIGNING_KEY_FILE:-}" ] || die "a tagged release must be signed: set OTA_SIGNING_KEY_FILE"
-	for f in bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh; do
+	for f in $IMAGES install-on-router.sh; do
 		[ -f "$OUT/$f" ] || die "$OUT/$f missing; run ./build.sh first"
 	done
-	inside=$("$WORK/tools/local/bin/unsquashfs" -cat "$OUT/rootfs-wr3600e.sq" etc/cudy-release | sed -n 's/^version=//p')
+	inside=$("$WORK/tools/local/bin/unsquashfs" -cat "$OUT/cudy-wr3600-rootfs.sq" etc/cudy-release | sed -n 's/^version=//p')
 	[ "$inside" = "$ver" ] || die "the image says version '$inside', expected '$ver' (build with VER=$ver)"
 
 	rm -rf "$REL"
 	mkdir -p "$REL"
-	cp "$OUT/bootfs-wr3600e.itb" "$OUT/rootfs-wr3600e.sq" "$OUT/install-on-router.sh" "$REL/"
+	for f in $IMAGES install-on-router.sh; do cp "$OUT/$f" "$REL/"; done
 
 	built=$(TZ=UTC0 git -C "$HERE" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD)
-	sys=$WORK/sysupgrade tar=cudy-wr3600e-sysupgrade-$ver.tar
+	sys=$WORK/sysupgrade tar=cudy-wr3600-sysupgrade-$ver.tar
 	rm -rf "$sys"
 	mkdir -p "$sys"
-	cp "$OUT/bootfs-wr3600e.itb" "$sys/bootfs-release.itb"
-	cp "$OUT/rootfs-wr3600e.sq" "$sys/rootfs.sq"
-	(cd "$sys" && sha256sum bootfs-release.itb rootfs.sq > SHA256SUMS)
+	for b in r77 r69 r82; do cp "$OUT/cudy-wr3600-bootfs-$b.itb" "$sys/bootfs-$b.itb"; done
+	cp "$OUT/cudy-wr3600-rootfs.sq" "$sys/rootfs.sq"
+	(cd "$sys" && sha256sum bootfs-r77.itb bootfs-r69.itb bootfs-r82.itb rootfs.sq > SHA256SUMS)
 	tar -C "$sys" --format=ustar --owner=0 --group=0 --numeric-owner --mode=0644 \
 		--mtime="@$(git -C "$HERE" show -s --format=%ct HEAD)" \
-		-cf "$REL/$tar" bootfs-release.itb rootfs.sq SHA256SUMS
+		-cf "$REL/$tar" bootfs-r77.itb bootfs-r69.itb bootfs-r82.itb rootfs.sq SHA256SUMS
 	rm -rf "$sys"
 
 	bun "$HERE/tools/mk-manifest.ts" "$REL" --version "$ver" ${tag:+--tag "$tag"} \
@@ -89,7 +92,7 @@ pack() { # [tag]
 	else
 		echo "not signed (no OTA_SIGNING_KEY_FILE)"
 	fi
-	(cd "$REL" && sha256sum bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh "$tar" manifest.json > SHA256SUMS)
+	(cd "$REL" && sha256sum $IMAGES install-on-router.sh "$tar" manifest.json > SHA256SUMS)
 
 	{
 		bun -e "console.log((await Bun.file('$REL/manifest.json').json()).changelog)"
@@ -97,12 +100,16 @@ pack() { # [tag]
 
 ---
 
-Images for the Cudy WR3600E (board R82) only. \`$tar\` holds both images in
-one file. From stock, install it with \`cudy-install.ts --no-commit\` from the
-tagged source. A WR3600E that already runs one of our images with the
-one-file support takes it through LuCI's "Flash new firmware" or
-\`sysupgrade\`, as a one-time trial boot. See INSTALL.md. Do not use the
-port's GitHub updater page or \`cudy-update install\` on a WR3600E.
+Images for the Cudy WR3600 (board R77), WR3600H (R69) and WR3600E (R82): one
+rootfs for all three and a bootfs per board (\`cudy-wr3600-bootfs-r77.itb\`,
+\`-r69.itb\`, \`-r82.itb\`). \`$tar\` holds all of them in one file; every
+installer takes the bootfs of the board it runs on and refuses another
+board's. The WR3600 and WR3600H images are untested: nobody has run them on
+those boards yet. From stock, install with \`cudy-install.ts --no-commit\`
+from the tagged source. A router that already runs one of our images takes
+the tar through LuCI's "Flash new firmware" or \`sysupgrade\`, as a one-time
+trial boot; v0.1.1 and older cannot read this tar, see INSTALL.md. Do not use
+the port's GitHub updater page or \`cudy-update install\`.
 
 \`manifest.json\` lists every file with size and sha256 and is signed with
 usign (\`manifest.json.sig\`, key \`keys/ota.pub\`, fingerprint
