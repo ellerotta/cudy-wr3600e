@@ -15,8 +15,10 @@ used on an E.
 - A computer with [bun](https://bun.sh) and the OpenSSH client (`ssh`,
   `scp`, `ssh-keygen`). Linux and macOS work. Windows should work too, but
   the password prompt echoes there and we have not tried it.
-- `bootfs-wr3600e.itb` and `rootfs-wr3600e.sq` from `./build.sh`
-  (in `work/out`), and `tools/cudy-install.ts` from this repo.
+- The firmware: `cudy-wr3600e-sysupgrade-X.Y.Z.tar` from a release, or
+  `bootfs-wr3600e.itb` and `rootfs-wr3600e.sq` from `./build.sh` (in
+  `work/out`). The tar holds the same two images plus their checksums. And
+  `tools/cudy-install.ts` from this repo.
 - Your stock settings written down: PPPoE login, Wi-Fi names and keys,
   anything else you configured. You will be typing them in again.
 
@@ -25,12 +27,19 @@ Connect the computer to a LAN port or to the stock Wi-Fi. Stock answers at
 
 ## 1. Check the images
 
-    cd work/out && sha256sum -c SHA256SUMS
+    sha256sum -c --ignore-missing SHA256SUMS     # next to the release files
+    cd work/out && sha256sum -c SHA256SUMS       # or the build output
+
+The installers check the `SHA256SUMS` inside the tar again before they
+write anything.
 
 ## 2. Optional: look before you leap
 
     bun tools/cudy-install.ts --router 192.168.10.1 --password 'stock admin pw' \
-        --dry-run work/out/bootfs-wr3600e.itb work/out/rootfs-wr3600e.sq
+        --dry-run cudy-wr3600e-sysupgrade-X.Y.Z.tar
+
+Everywhere in this file the tar can be replaced by the two images, in this
+order: `work/out/bootfs-wr3600e.itb work/out/rootfs-wr3600e.sq`.
 
 This logs into the stock web UI, turns on root SSH on port 2222 (it uses
 the stock OpenVPN page's config injection to install a fresh key and start
@@ -40,7 +49,7 @@ slots, and prints what it would write. Typical output on our unit:
     ==> stock runs from slot 2 (committed 2); installing into slot 1
     ==> board R82, bootfs for R82
     ==> /dev/ubi0_4 holds 23363584 bytes; it would be grown to ...
-    ==> dry run: would write slot 1: /dev/ubi0_3 <- bootfs-wr3600e.itb ...
+    ==> dry run: would write slot 1: /dev/ubi0_3 <- bootfs-release.itb ...
 
 If you only want a root shell on stock, `--ssh-only` stops after the SSH
 step and prints the `ssh` command line.
@@ -48,7 +57,7 @@ step and prints the `ssh` command line.
 ## 3. Trial install
 
     bun tools/cudy-install.ts --router 192.168.10.1 --password 'stock admin pw' \
-        --no-commit work/out/bootfs-wr3600e.itb work/out/rootfs-wr3600e.sq
+        --no-commit cudy-wr3600e-sysupgrade-X.Y.Z.tar
 
 The installer copies both images to the router, grows `rootfs` of the
 target slot if it is too small (stock's is 184 LEB, ours needs a bit more),
@@ -108,7 +117,7 @@ To drop it, just reboot. Stock comes back, on factory defaults.
   driver reboots the router for some changes, such as the channel width.
   That is expected.
 - Do not touch System -> Firmware update (GitHub). It installs WR3600
-  images. To update, install a new build from the port itself (next
+  images. To update, flash a new build from the port itself (next
   section), or go back to stock with `cudy-update to-stock`, set a stock
   admin password in the first-run wizard and install again. We have not
   done that stock round trip yet and don't know whether the port's settings
@@ -117,12 +126,35 @@ To drop it, just reboot. Stock comes back, on factory defaults.
 
 ## Updating from the port
 
-An image built from this version on can install the next build itself,
-with the same trial as from stock. On the router:
+An image with the one-file support flashes the next build like any OpenWrt
+router, with the same trial as from stock: LuCI -> System -> Backup / Flash
+Firmware -> "Flash image...", pick `cudy-wr3600e-sysupgrade-X.Y.Z.tar`,
+leave "Keep settings" on. Or on the router:
+
+    scp -O cudy-wr3600e-sysupgrade-X.Y.Z.tar root@192.168.10.1:/tmp/
+    ssh root@192.168.10.1 'sysupgrade /tmp/cudy-wr3600e-sysupgrade-X.Y.Z.tar'
+
+`sysupgrade -T` only checks the image. The check refuses a WR3600 image
+outright, and it refuses to overwrite stock in the other slot or to start
+during a trial boot unless you force it (`sysupgrade -F`, LuCI's "Force
+upgrade"). The router writes the other slot and boots it once; keep it with
+`cudy-trial-keep --yes`, or reboot to go back. Without "Keep settings"
+(`sysupgrade -n`) the settings are wiped after the write.
+
+An image built from the trial-boot version on can also run the updater by
+hand, with the tar or the two images:
+
+    scp -O cudy-wr3600e-sysupgrade-X.Y.Z.tar root@192.168.10.1:/tmp/
+    ssh root@192.168.10.1 \
+        'COMMIT=no sh /usr/bin/update-from-release.sh /tmp/cudy-wr3600e-sysupgrade-X.Y.Z.tar'
 
     scp -O bootfs-wr3600e.itb rootfs-wr3600e.sq root@192.168.10.1:/tmp/
     ssh root@192.168.10.1 \
         'COMMIT=no sh /usr/bin/update-from-release.sh /tmp/bootfs-wr3600e.itb /tmp/rootfs-wr3600e.sq'
+
+Only images with the one-file support take the tar here; an older
+`update-from-release.sh` needs the two files, which `tar -xf` gets out of
+it (`bootfs-release.itb`, `rootfs.sq`).
 
 It writes the slot the router is not running from, checks the readback and
 that the new rootfs mounts, leaves the running slot committed and arms a
@@ -147,8 +179,14 @@ update such a router through stock as above.
 ## Without the host installer
 
 If you already have a root shell on stock (port 2222 after `--ssh-only`),
-the port's `install-on-router.sh` (patched here, shipped in `work/out`)
-does the same checks and writes on the router itself:
+the port's `install-on-router.sh` (patched here, shipped in `work/out` and
+in every release) does the same checks and writes on the router itself:
+
+    scp -O -P 2222 -i KEY cudy-wr3600e-sysupgrade-X.Y.Z.tar install-on-router.sh root@192.168.10.1:/tmp/
+    ssh -p 2222 -i KEY root@192.168.10.1 \
+        'COMMIT=no sh /tmp/install-on-router.sh /tmp/cudy-wr3600e-sysupgrade-X.Y.Z.tar'
+
+or with the two images:
 
     scp -O -P 2222 -i KEY bootfs-wr3600e.itb rootfs-wr3600e.sq install-on-router.sh root@192.168.10.1:/tmp/
     ssh -p 2222 -i KEY root@192.168.10.1 \
@@ -186,5 +224,7 @@ with "Nothing was written." The common ones:
   it; open an issue with the output of `ubinfo -a`.
 - `board R82 but the bootfs is built for R77`: you passed the upstream
   WR3600 image.
+- `checksum mismatch inside ...tar`: the download is damaged; fetch it
+  again.
 - `cannot read the committed slot consistently`: the metadata copies
   disagree or are unreadable. Look at `bcm_bootstate` on stock.

@@ -52,6 +52,10 @@ What we changed, briefly:
 - `bcm_shim.ko`, the port's Wi-Fi compatibility layer, rebuilt from the
   port's own sources with one fix, for the oops in the Wi-Fi blob at every
   reboot.
+- A one-file image, `cudy-wr3600e-sysupgrade-X.Y.Z.tar`, in the port's
+  sysupgrade format. Our installers take it instead of the two images, and
+  the image's own sysupgrade (LuCI's "Flash new firmware") checks the board,
+  will not overwrite stock without "force", and installs as a trial boot.
 - Three router-side fixes in `files/`, see "Changes to the port's scripts".
 
 All rootfs additions do nothing on an R77 or R69 board, except the trial
@@ -69,7 +73,8 @@ Tested on one WR3600E V1.0 that had stock 2.5.4b:
 - Trial boot with `--no-commit`, then `cudy-trial-keep --yes`. A trial
   started from the port worked too, with a separate script that does what
   `COMMIT=no update-from-release.sh` does now; the script in the image is
-  new and has not run on our unit yet.
+  new and has not run on our unit yet. Neither has the sysupgrade / LuCI
+  path for the one-file image.
 
 Known rough edges:
 
@@ -99,8 +104,9 @@ There is no undo for that part. Write your stock settings down first.
 Firmware update (GitHub)" page and `cudy-update install` download the
 upstream WR3600 (R77) sysupgrade image. It carries the R77 device tree, so
 you lose the WAN port, and it writes the other slot, which is where your
-stock firmware lives. There is no board check in it. Update by building
-from this repo and installing again, from stock or from the port (see
+stock firmware lives. The port's sysupgrade has no board check. Our images
+with the one-file support refuse the R77 image; older images of ours flash
+it. Update with our own images, from stock or from the port (see
 INSTALL.md). `cudy-update to-stock` is fine, it only switches slots.
 
 **Slots and the way back.** The flash has two firmware slots, each a
@@ -131,8 +137,13 @@ That last case is why the first install should always be a trial.
 ## Installing
 
 The full walk-through is in [INSTALL.md](INSTALL.md). Short version, with
-the router on stock firmware at 192.168.10.1 and the images from
-`./build.sh`:
+the router on stock firmware at 192.168.10.1 and the one-file image from a
+release:
+
+    bun tools/cudy-install.ts --router 192.168.10.1 --password 'stock admin pw' \
+        --no-commit cudy-wr3600e-sysupgrade-X.Y.Z.tar
+
+The two images from `./build.sh` work the same way:
 
     bun tools/cudy-install.ts --router 192.168.10.1 --password 'stock admin pw' \
         --no-commit work/out/bootfs-wr3600e.itb work/out/rootfs-wr3600e.sq
@@ -142,7 +153,9 @@ port's shell:
 
     cudy-trial-keep --yes
 
-If you don't, reboot and you are back on stock.
+If you don't, reboot and you are back on stock. Later builds go in from the
+port itself: LuCI's "Flash new firmware" or `sysupgrade` with the one-file
+image, again as a trial.
 
 ## Building
 
@@ -243,6 +256,9 @@ A release has these files:
     bootfs-wr3600e.itb     kernel + initramfs (the port's, unchanged) + R82 device tree
     rootfs-wr3600e.sq      the port's rootfs plus our additions
     install-on-router.sh   the on-router installer
+    cudy-wr3600e-sysupgrade-X.Y.Z.tar
+                           the same bootfs and rootfs in one file, for sysupgrade,
+                           LuCI and the installers
     manifest.json          what an updater reads first
     manifest.json.sig      usign signature of manifest.json
     SHA256SUMS             for people
@@ -269,10 +285,18 @@ A release has these files:
       "files": [
         { "name": "bootfs-wr3600e.itb", "role": "bootfs", "size": 3418852, "sha256": "d999..." },
         { "name": "rootfs-wr3600e.sq", "role": "rootfs", "size": 24969216, "sha256": "..." },
-        { "name": "install-on-router.sh", "role": "installer", "size": 8201, "sha256": "848d..." }
+        { "name": "install-on-router.sh", "role": "installer", "size": 8201, "sha256": "848d..." },
+        { "name": "cudy-wr3600e-sysupgrade-0.1.0.tar", "role": "sysupgrade", "size": 28344320, "sha256": "..." }
       ],
       "changelog": "First public build. ..."
     }
+
+The tar has the layout of the port's own sysupgrade images
+(`cudy-wr3600-sysupgrade-*.tar`): a flat ustar archive with
+`bootfs-release.itb`, `rootfs.sq` and a `SHA256SUMS` for those two, in that
+order. The members are `bootfs-wr3600e.itb` and `rootfs-wr3600e.sq` under
+the port's names, byte for byte, so the port's sysupgrade and ours both
+read it.
 
 `version` is also what the image itself reports in `/etc/cudy-release`
 (`version=0.1.0`); the release script refuses to pack an image built with a
@@ -328,7 +352,20 @@ lines. sing-box stays installed. And it replaces the release's
 `/usr/bin/update-from-release.sh` with the patched one: its check for stock
 firmware in the other slot never fired, so it overwrote stock without
 `FORCE=1`. It now really needs `FORCE=1` for that, and it learned
-`COMMIT=no` for trials.
+`COMMIT=no` for trials. It and `install-on-router.sh` also take the
+one-file tar in place of the two images.
+
+The build replaces the release's `/lib/upgrade/platform.sh` too, the hook
+behind `sysupgrade` and LuCI's "Flash new firmware". The port's version
+installs any tar with the right file names, commits the new slot and
+overwrites stock in the other slot. Ours runs `update-from-release.sh` as a
+dry run on the uploaded tar during the image check, so it refuses whatever
+that script refuses: an R77 image on an R82 board cannot be forced at all,
+stock in the other slot or a pending trial needs `sysupgrade -F` (LuCI's
+"Force upgrade"). The flash itself is `COMMIT=no update-from-release.sh`:
+the new slot boots once, `cudy-trial-keep --yes` keeps it. Settings survive
+as before; `sysupgrade -n` (LuCI without "Keep settings") wipes them, now
+only after the new slot was written.
 
 ## Speed
 
@@ -396,7 +433,7 @@ in `tools/build_release.sh`. None of it runs in our build.
 
 ## Layout
 
-    patches/    12 patches against the port at 5f6668f, applied in order
+    patches/    14 patches against the port at 5f6668f, applied in order
     dts/        the R82 device tree, source and compiled
     files/      init scripts that go into the rootfs as they are
     tools/      cudy-install.ts, mk-r82-dtb.ts, r82-build.ts, mk-manifest.ts (+ tests)

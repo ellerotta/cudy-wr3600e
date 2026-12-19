@@ -25,6 +25,14 @@ fails the build on purpose.
   the next build into the other slot and boots it once, like `--no-commit`
   from stock. `bootstate66.ko` provides the `/proc/bootstate/reset_reason`
   it needs.
+- One-file image: every release also has `cudy-wr3600e-sysupgrade-X.Y.Z.tar`,
+  the bootfs and rootfs in the port's sysupgrade format. `cudy-install.ts`,
+  `install-on-router.sh` and `update-from-release.sh` take it instead of the
+  two images and check the checksums inside it.
+- The image's own `sysupgrade` (LuCI's "Flash new firmware") takes that tar:
+  its check refuses a WR3600 (R77) image, and stock in the other slot or a
+  pending trial unless forced (`sysupgrade -F`, "Force upgrade"). The flash
+  is a trial boot of the other slot; `cudy-trial-keep --yes` keeps it.
 
 ## v0.1.0
 
