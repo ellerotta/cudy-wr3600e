@@ -21,7 +21,7 @@
 set -euo pipefail
 
 # Oldest cudywrd that understands this manifest format and these images.
-MIN_CUDYWRD=0.1.0
+MIN_CUDYWRD=0.2.0
 USIGN_REPO=https://github.com/openwrt/usign.git
 USIGN_COMMIT=c4c72b1b07945ee192361dc751291a7c98d6adcd
 
@@ -115,12 +115,14 @@ the port's GitHub updater page or \`cudy-update install\`.
 usign (\`manifest.json.sig\`, key \`keys/ota.pub\`, fingerprint
 $(usign -F -p "$OTA_PUBKEY")).
 
-The kernel and initramfs in the bootfs, and the Wi-Fi shim and the
-proprietary Broadcom Wi-Fi blobs (wl.ko, hnd.ko, wlshared.ko) in the rootfs,
-are the upstream port's release files from
-$(sed -n 's#^REL_URL=.*/download/##p' "$HERE/build.sh"), unmodified. Source
-for the open parts: the upstream repository and the source tarball in that
-release. Source for everything we added: this repository at the tag.
+The kernel and initramfs in the bootfs and the proprietary Broadcom Wi-Fi
+blobs (wl.ko, hnd.ko, wlshared.ko) in the rootfs are the upstream port's
+release files from
+$(sed -n 's#^REL_URL=.*/download/##p' "$HERE/build.sh"), unmodified. The port's Wi-Fi shim and
+helper modules are rebuilt from the port's sources under new names, the
+shim with one fix. Source for the open parts: the upstream repository and
+the source tarball in that release. Source for everything we added: this
+repository at the tag.
 EOF
 	} > "$WORK/release-notes.md"
 	echo "release files in $REL:"
