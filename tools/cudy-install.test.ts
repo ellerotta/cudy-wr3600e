@@ -21,6 +21,31 @@ writeFileSync(bootR82, "\xd0\x0d\xfe\xed....model\0Broadcom BCM96764/R82\0....")
 writeFileSync(bootR77, "\xd0\x0d\xfe\xed....model\0Broadcom BCM96764/R77\0....");
 writeFileSync(rootfs, Buffer.alloc(300_000, 7));
 
+function ustar(entries: [string, Uint8Array | string][], magic = "ustar\x0000") {
+	const blocks: Buffer[] = [];
+	for (const [name, body] of entries) {
+		const data = Buffer.from(body);
+		const h = Buffer.alloc(512);
+		h.write(name, 0, "latin1");
+		h.write("0000644\0", 100);
+		h.write(data.length.toString(8).padStart(11, "0") + "\0", 124);
+		h.write("0", 156);
+		h.write(magic, 257, "latin1");
+		h.write("        ", 148);
+		h.write(h.reduce((s, b) => s + b, 0).toString(8).padStart(6, "0") + "\0 ", 148);
+		blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+	}
+	return Buffer.concat([...blocks, Buffer.alloc(1024)]);
+}
+async function sysupgradeTar(bootfs: string, sums?: string, magic?: string) {
+	const [b, r] = [await Bun.file(bootfs).bytes(), await Bun.file(rootfs).bytes()];
+	const entries: [string, Uint8Array | string][] = [["bootfs-release.itb", b], ["rootfs.sq", r]];
+	entries.push(["SHA256SUMS", sums ?? `${sha(b)}  bootfs-release.itb\n${sha(r)}  rootfs.sq\n`]);
+	const p = join(dir, `sysupgrade-${Math.random().toString(16).slice(2)}.tar`);
+	writeFileSync(p, ustar(entries, magic));
+	return p;
+}
+
 // What the stock 2.5.4b firmware prints for the slot probe, slot 2 running.
 // The metadata has a header byte before COMMITTED= and newline-separated fields.
 const probe = (cmdlineSlot: 4 | 6, committed: 1 | 2, booted = cmdlineSlot === 4 ? "First" : "Second") => [
@@ -180,6 +205,36 @@ describe("install flow against a fake router", () => {
 		f.setResetReason("00000034");
 		expect(await main([...base, "--no-commit", bootR82, rootfs], f.deps)).toBe(1);
 		expect(f.calls.some((c) => c.includes("reboot"))).toBe(false);
+	});
+	test("a sysupgrade tar installs exactly like its two images", async () => {
+		for (const magic of ["ustar\x0000", "ustar  \0"]) {
+			const f = fakeRouter();
+			expect(await main([...base, "--no-commit", await sysupgradeTar(bootR82, undefined, magic)], f.deps)).toBe(0);
+			expect(f.said[0]).toMatch(/: bootfs-release\.itb and rootfs\.sq, SHA256SUMS verified$/);
+			expect(writes(f.calls)).toEqual([
+				"scp /tmp/bootfs.itb", "scp /tmp/rootfs.sq",
+				expect.stringContaining("ubirsvol /dev/ubi0 -n $v"), expect.stringContaining("ubirsvol /dev/ubi0 -n $v"),
+				"ubiupdatevol /dev/ubi0_3 /tmp/bootfs.itb && ubiupdatevol /dev/ubi0_4 /tmp/rootfs.sq && sync",
+				"echo 1 > /proc/bootstate/reset_reason; cat /proc/bootstate/reset_reason",
+				"sync; (sleep 1; reboot) >/dev/null 2>&1 &",
+			]);
+		}
+	});
+	test("refuses a sysupgrade tar whose SHA256SUMS does not match", async () => {
+		const f = fakeRouter();
+		const tar = await sysupgradeTar(bootR82, `${"0".repeat(64)}  bootfs-release.itb\n${sha(await Bun.file(rootfs).bytes())}  rootfs.sq\n`);
+		expect(await main([...base, tar], f.deps)).toBe(1);
+		expect(f.calls).toEqual([]);
+	});
+	test("refuses the WR3600 (R77) sysupgrade tar on a WR3600E", async () => {
+		const f = fakeRouter("R82");
+		expect(await main([...base, "--no-commit", await sysupgradeTar(bootR77)], f.deps)).toBe(1);
+		expect(writes(f.calls)).toEqual([]);
+	});
+	test("a single file that is not a tar is refused before anything runs", async () => {
+		const f = fakeRouter();
+		expect(await main([...base, bootR82], f.deps)).toBe(1);
+		expect(f.calls).toEqual([]);
 	});
 	test("a normal install commits the new slot", async () => {
 		const f = fakeRouter();

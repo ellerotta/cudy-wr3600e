@@ -28,7 +28,11 @@ ssh-keygen). Linux and macOS work; on Windows the password prompt echoes.
 
 Usage:
     bun cudy-install.ts --router 192.168.10.1 --password 'WebUiPassword' \\
+        --no-commit cudy-wr3600e-sysupgrade-X.Y.Z.tar
+
+    bun cudy-install.ts --router 192.168.10.1 --password 'WebUiPassword' \\
         --no-commit bootfs-wr3600e.itb rootfs-wr3600e.sq
+        (the same two images as separate files)
 
     bun cudy-install.ts --router 192.168.10.1 --password ... --ssh-only
         (only turn on root SSH, then stop; e.g. to look around first)
@@ -51,9 +55,9 @@ Usage:
         (the router runs THIS firmware: make the factory slot the boot slot)`;
 
 import { createHash, pbkdf2Sync, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -198,6 +202,45 @@ export function writeGuard(target: number, running: number, vol: string) {
 export async function imageBoard(path: string): Promise<string | null> {
 	const s = new TextDecoder("latin1").decode(await Bun.file(path).bytes());
 	return /Broadcom BCM96764\/(R\d+)/.exec(s)?.[1] ?? null;
+}
+
+const TAR_BOOTFS = "bootfs-release.itb";
+const TAR_ROOTFS = "rootfs.sq";
+const TAR_SUMS = "SHA256SUMS";
+
+export function readSysupgradeTar(data: Uint8Array, what: string) {
+	const latin1 = new TextDecoder("latin1");
+	const members = new Map<string, Uint8Array>();
+	if (data.length < 512) die(`${what} is not a tar archive`);
+	for (let off = 0; off + 512 <= data.length;) {
+		const h = data.subarray(off, off + 512);
+		if (h.every((b) => b === 0)) break;
+		const field = (at: number, len: number) => latin1.decode(h.subarray(at, at + len)).replace(/\0.*$/s, "");
+		const magic = latin1.decode(h.subarray(257, 263));
+		if (!magic.startsWith("ustar")) die(`${what} is not a tar archive`);
+		const size = parseInt(field(124, 12).trim() || "0", 8);
+		if (!Number.isFinite(size) || off + 512 + size > data.length) die(`${what} is truncated`);
+		const prefix = magic === "ustar\0" ? field(345, 155) : "";
+		const name = (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100)).replace(/^\.\//, "");
+		const type = field(156, 1);
+		off += 512;
+		if (type !== "x" && type !== "g") {
+			if ((type !== "0" && type !== "") || ![TAR_BOOTFS, TAR_ROOTFS, TAR_SUMS].includes(name))
+				die(`unexpected '${name}' in ${what} (a sysupgrade tar holds ${TAR_BOOTFS}, ${TAR_ROOTFS} and ${TAR_SUMS})`);
+			members.set(name, data.subarray(off, off + size));
+		}
+		off += Math.ceil(size / 512) * 512;
+	}
+	const bootfs = members.get(TAR_BOOTFS), rootfs = members.get(TAR_ROOTFS), sums = members.get(TAR_SUMS);
+	if (!bootfs || !rootfs) die(`${what} has no ${bootfs ? TAR_ROOTFS : TAR_BOOTFS}`);
+	if (sums) {
+		const listed = new Map([...latin1.decode(sums).matchAll(/^([0-9a-f]{64}) [ *]?(\S+)$/gm)].map((m) => [m[2], m[1]]));
+		for (const [n, d] of [[TAR_BOOTFS, bootfs!], [TAR_ROOTFS, rootfs!]] as const) {
+			if (!listed.has(n)) die(`${TAR_SUMS} in ${what} does not list ${n}`);
+			if (listed.get(n) !== sha256(d)) die(`checksum mismatch inside ${what}: ${n}`);
+		}
+	}
+	return { bootfs: bootfs!, rootfs: rootfs!, verified: !!sums };
 }
 
 // ---------------------------------------------------------------------------
@@ -553,7 +596,7 @@ export type Args = {
 
 const USAGE = "usage: cudy-install.ts [-h] [--router ROUTER] [--password PASSWORD] [--slot {1,2}] [--no-commit]\n" +
 	"                       [--ssh-only] [--dry-run] [--key KEY] [--skip-ssh-setup] [--to-stock]\n" +
-	"                       [--root-password ROOT_PASSWORD] [--force] [bootfs] [rootfs]";
+	"                       [--root-password ROOT_PASSWORD] [--force] [bootfs rootfs | sysupgrade.tar]";
 const OPTIONS = `
 options:
   --router ROUTER       stock LAN address (default 192.168.10.1)
@@ -607,10 +650,24 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 	if (a.toStock) return toStock(a, deps);
 	for (const p of ["ssh", "scp", "ssh-keygen"]) whichOrDie(deps, p);
 
+	if (!a.sshOnly && a.bootfs && !a.rootfs) {
+		if (!existsSync(a.bootfs) || !statSync(a.bootfs).isFile()) die("no such file: " + a.bootfs);
+		const img = readSysupgradeTar(await Bun.file(a.bootfs).bytes(), basename(a.bootfs));
+		say(`${basename(a.bootfs)}: ${TAR_BOOTFS} and ${TAR_ROOTFS}` + (img.verified ? `, ${TAR_SUMS} verified` : ` (no ${TAR_SUMS} in it)`));
+		const tmp = mkdtempSync(join(tmpdir(), "cudy-install-"));
+		try {
+			writeFileSync(join(tmp, TAR_BOOTFS), img.bootfs);
+			writeFileSync(join(tmp, TAR_ROOTFS), img.rootfs);
+			return await install({ ...a, bootfs: join(tmp, TAR_BOOTFS), rootfs: join(tmp, TAR_ROOTFS) }, deps);
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	}
+
 	let bootSha = "", rootSha = "", bootSize = 0;
 	if (!a.sshOnly) {
 		if (!a.bootfs || !a.rootfs)
-			die(`${USAGE}\ncudy-install.ts: error: bootfs and rootfs files are required (or use --ssh-only)`, 2);
+			die(`${USAGE}\ncudy-install.ts: error: a sysupgrade tar or the bootfs and rootfs files are required (or use --ssh-only)`, 2);
 		for (const p of [a.bootfs!, a.rootfs!]) if (!existsSync(p) || !statSync(p).isFile()) die("no such file: " + p);
 		[bootSha, rootSha] = [await sha256File(a.bootfs!), await sha256File(a.rootfs!)];
 		say(`bootfs ${basename(a.bootfs!)}  sha256 ${bootSha.slice(0, 16)}`);
@@ -699,7 +756,7 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 
 	const imgBoard = await imageBoard(a.bootfs!);
 	if ((board === "R82" || imgBoard === "R82") && board !== imgBoard)
-		die(`board ${board ?? "None"} but the bootfs is built for ${imgBoard ?? "None"}: refusing (the WR3600E needs bootfs-wr3600e.itb, the WR3600 bootfs-release.itb)`);
+		die(`board ${board ?? "None"} but the bootfs is built for ${imgBoard ?? "None"}: refusing (the WR3600E needs the cudy-wr3600e images, the WR3600 the upstream port's)`);
 	say(`board ${board ?? "None"}, bootfs for ${imgBoard ?? "None"}`);
 
 	const [bvol, rvol] = SLOT_VOLUMES[target];

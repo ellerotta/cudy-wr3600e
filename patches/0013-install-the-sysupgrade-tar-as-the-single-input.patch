@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ioann Mel'nikov <151534349+ellerotta@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 23:20:02 +0300
+Subject: [PATCH] install: the sysupgrade tar as the single input
+
+update-from-release.sh and install-on-router.sh take either the
+bootfs/rootfs pair or one sysupgrade tar (bootfs-release.itb, rootfs.sq,
+SHA256SUMS, the layout of the port's releases). The tar is unpacked into
+its own directory under /tmp, SHA256SUMS is checked when the tar carries
+it, and the rest runs exactly as with two files. update-from-release.sh
+gets the board check install-on-router.sh already has: an R82 bootfs only
+on an R82 board and the other way round. A wrong board, a tar that is not
+one of ours or a checksum mismatch exit with status 2, every other refusal
+with 1, so sysupgrade can tell an image that can never be installed from
+one that needs FORCE.
+---
+ tools/install/install-on-router.sh   | 36 +++++++++++++++++++--
+ tools/install/update-from-release.sh | 48 ++++++++++++++++++++++++++--
+ 2 files changed, 78 insertions(+), 6 deletions(-)
+
+diff --git a/tools/install/install-on-router.sh b/tools/install/install-on-router.sh
+index 1ebf322..3ee52db 100644
+--- a/tools/install/install-on-router.sh
++++ b/tools/install/install-on-router.sh
+@@ -16,13 +16,43 @@
+ # Never touches loader, u-boot, bdinfo or the other slot.
+ set -e
+ 
+-BOOTFS=${1:?usage: install-on-router.sh <bootfs.itb> <rootfs.sq>}
+-ROOTFS=${2:?usage: install-on-router.sh <bootfs.itb> <rootfs.sq>}
++fail() { echo "ERROR: $*. Nothing was written." >&2; exit 1; }
++case $# in
++1)
++	TAR=$1
++	[ -f "$TAR" ] || fail "no such file: $TAR"
++	members=$(tar -tf "$TAR" 2>/dev/null) || fail "$TAR is not a tar archive"
++	for m in $members; do
++		case "$m" in
++		bootfs-release.itb | rootfs.sq | SHA256SUMS) ;;
++		*) fail "unexpected file '$m' in $TAR (a sysupgrade tar holds bootfs-release.itb, rootfs.sq and SHA256SUMS)" ;;
++		esac
++	done
++	X=/tmp/cudy-install-img.$$
++	rm -rf "$X"
++	mkdir -p "$X"
++	trap 'rm -rf "$X"' EXIT
++	tar -xf "$TAR" -C "$X" || fail "cannot unpack $TAR"
++	BOOTFS=$X/bootfs-release.itb ROOTFS=$X/rootfs.sq
++	[ -f "$BOOTFS" ] || fail "$TAR has no bootfs-release.itb"
++	[ -f "$ROOTFS" ] || fail "$TAR has no rootfs.sq"
++	if [ -f "$X/SHA256SUMS" ]; then
++		grep -q '  bootfs-release\.itb$' "$X/SHA256SUMS" || fail "SHA256SUMS in $TAR does not list bootfs-release.itb"
++		grep -q '  rootfs\.sq$' "$X/SHA256SUMS" || fail "SHA256SUMS in $TAR does not list rootfs.sq"
++		(cd "$X" && sha256sum -c SHA256SUMS >/dev/null 2>&1) || fail "checksum mismatch inside $TAR"
++		echo "==> unpacked $TAR, SHA256SUMS verified"
++	else
++		echo "==> unpacked $TAR (no SHA256SUMS in it)"
++	fi
++	;;
++2) BOOTFS=$1 ROOTFS=$2 ;;
++*) fail "usage: install-on-router.sh <bootfs.itb> <rootfs.sq> | <sysupgrade.tar>" ;;
++esac
++
+ # Which slot does the factory firmware run from?  Three independent sources
+ # must agree: the kernel command line (root=/dev/ubiblock0_4|6), both copies
+ # of the UBI metadata (COMMITTED=N) and bcm_bootstate's "Booted Partition".
+ # Only the OTHER slot is ever written; SLOT= may only confirm that choice.
+-fail() { echo "ERROR: $*. Nothing was written." >&2; exit 1; }
+ for v in 1 2 3 4 5 6 7 8; do
+ 	n=$(cat /sys/class/ubi/ubi0_$v/name 2>/dev/null || true)
+ 	case "$v:$n" in
+diff --git a/tools/install/update-from-release.sh b/tools/install/update-from-release.sh
+index 97032ca..281e356 100644
+--- a/tools/install/update-from-release.sh
++++ b/tools/install/update-from-release.sh
+@@ -24,8 +24,6 @@
+ #            REBOOT=no (do not reboot at the end), UBIWRITE=<path>,
+ set -e
+ 
+-BOOTFS=${1:?usage: update-from-release.sh <bootfs.itb> <rootfs.sq>}
+-ROOTFS=${2:?usage: update-from-release.sh <bootfs.itb> <rootfs.sq>}
+ DRYRUN=${DRYRUN:-0}
+ FORCE=${FORCE:-0}
+ REBOOT=${REBOOT:-yes}
+@@ -39,11 +37,54 @@ LEB=126976
+ kmsg() { echo "update-from-release: $*" > /dev/kmsg 2>/dev/null || true; }
+ say() { echo "==> $*"; kmsg "$*"; }
+ die() { echo "ERROR: $*" >&2; kmsg "ERROR: $*"; exit 1; }
++bad() { echo "ERROR: $*" >&2; kmsg "ERROR: $*"; exit 2; }
++
++case $# in
++1)
++	TAR=$1
++	[ -f "$TAR" ] || die "no such file: $TAR"
++	members=$(tar -tf "$TAR" 2>/dev/null) || bad "$TAR is not a tar archive"
++	for m in $members; do
++		case "$m" in
++		bootfs-release.itb | rootfs.sq | SHA256SUMS) ;;
++		*) bad "unexpected file '$m' in $TAR (a sysupgrade tar holds bootfs-release.itb, rootfs.sq and SHA256SUMS)" ;;
++		esac
++	done
++	X=/tmp/upd66-img.$$
++	rm -rf "$X"
++	mkdir -p "$X"
++	trap 'rm -rf "$X"' EXIT
++	tar -xf "$TAR" -C "$X" || die "cannot unpack $TAR"
++	BOOTFS=$X/bootfs-release.itb ROOTFS=$X/rootfs.sq
++	[ -f "$BOOTFS" ] || bad "$TAR has no bootfs-release.itb"
++	[ -f "$ROOTFS" ] || bad "$TAR has no rootfs.sq"
++	if [ -f "$X/SHA256SUMS" ]; then
++		grep -q '  bootfs-release\.itb$' "$X/SHA256SUMS" || bad "SHA256SUMS in $TAR does not list bootfs-release.itb"
++		grep -q '  rootfs\.sq$' "$X/SHA256SUMS" || bad "SHA256SUMS in $TAR does not list rootfs.sq"
++		(cd "$X" && sha256sum -c SHA256SUMS >/dev/null 2>&1) || bad "checksum mismatch inside $TAR"
++		say "unpacked $TAR, SHA256SUMS verified"
++	else
++		say "unpacked $TAR (no SHA256SUMS in it)"
++	fi
++	;;
++2)
++	BOOTFS=$1 ROOTFS=$2
++	case "$BOOTFS" in /tmp/upd66-img.*/bootfs-release.itb) trap 'rm -rf "${BOOTFS%/*}"' EXIT ;; esac
++	;;
++*) die "usage: update-from-release.sh <bootfs.itb> <rootfs.sq> | <sysupgrade.tar>" ;;
++esac
+ 
+ [ -f "$BOOTFS" ] || die "no such file: $BOOTFS"
+ [ -f "$ROOTFS" ] || die "no such file: $ROOTFS"
+ case "$COMMIT" in yes | no) ;; *) die "COMMIT must be yes or no" ;; esac
+ 
++model=$(tr -d '\000' < /proc/device-tree/model 2>/dev/null || true)
++board=$(echo "$model" | sed -n 's#.*BCM96764/\(R[0-9]*\).*#\1#p')
++img=$(tr '\000' '\n' < "$BOOTFS" | sed -n 's#.*Broadcom BCM96764/\(R[0-9][0-9]*\).*#\1#p' | head -n1)
++if [ "$board" = R82 ] || [ "$img" = R82 ]; then
++	[ "$board" = "$img" ] || bad "board ${board:-unknown} but the bootfs is built for ${img:-no known board}; refusing (the WR3600E needs the cudy-wr3600e images)"
++fi
++
+ # ---------------------------------------------------------------------------
+ # Which slot are we running from? The mounted squashfs is the only reliable
+ # answer - U-Boot's bootargs named the committed slot even when the preinit
+@@ -139,7 +180,8 @@ if [ "$UPD66_DETACHED" != 1 ]; then
+ 	UPD66_DETACHED=1
+ 	export UPD66_DETACHED
+ 	LOG=${LOG:-/tmp/update-from-release.log}
+-	setsid sh "$0" "$@" > "$LOG" 2>&1 &
++	trap - EXIT
++	setsid sh "$0" "$BOOTFS" "$ROOTFS" > "$LOG" 2>&1 &
+ 	say "update started in the background (log: $LOG)"
+ 	if [ "$COMMIT" = no ]; then
+ 		say "the board arms a one-time boot of slot $TGT and reboots when it finishes"
+-- 
+2.50.1 (Apple Git-155)
+
