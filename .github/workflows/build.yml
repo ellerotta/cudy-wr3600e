@@ -1,6 +1,6 @@
 # Checks on every pull request. On a v* tag, or by hand, also build the
-# WR3600E images, sign manifest.json with the OTA key and (tags only)
-# publish a GitHub release. See "Releases" in README.md.
+# WR3600, WR3600H and WR3600E images, sign manifest.json with the OTA key
+# and (tags only) publish a GitHub release. See "Releases" in README.md.
 name: build
 
 on:

@@ -6,6 +6,41 @@ fails the build on purpose.
 
 ## Unreleased
 
+- One image for the whole family: the WR3600 (R77) and the WR3600H (R69)
+  next to the WR3600E (R82). One rootfs, and a bootfs per board:
+  `cudy-wr3600-bootfs-r77.itb` (the port's release bootfs), `-r69.itb` (the
+  port's WR3600H device tree, its model now `BCM96764/R69`) and `-r82.itb`.
+  The WR3600 and WR3600H images are untested.
+- `cudy-wr3600-sysupgrade-X.Y.Z.tar` holds all three bootfs and the rootfs.
+  `cudy-install.ts`, `install-on-router.sh`, `update-from-release.sh` and
+  sysupgrade take the bootfs of the board they run on, and refuse an
+  unknown board, a tar without a bootfs for it, and a bootfs whose device
+  tree names another board (on every board now, not only the WR3600E). The
+  board is the device tree model; an R77 tree with `port_sgmii1` enabled
+  is the WR3600H. Two files (bootfs, rootfs) still work. v0.1.1 cannot read
+  the new tar: update it once with the two files, see INSTALL.md.
+- The new Ethernet driver is on by default on every board, with the port
+  layout `enet6764` was loaded with (WAN on switch port 0 on the WR3600,
+  6 on the WR3600H). Neither it nor the WR3600E WAN module is force-loaded
+  any more when a plain insmod refuses it.
+- The port's Wi-Fi helper, PCIe, reboot and WR3600H PHY modules are rebuilt
+  from the port's sources, like the Wi-Fi shim already was.
+- Readable names for our parts and the port's: `sysport66` is `cudy-eth`,
+  `bootstate66` `cudy-bootstate`, `r82wan` `cudy-e-wan`, `bcm_shim`
+  `cudy-wifi-shim`, `h30_*` `cudy-wifi-bpm/-ubus/-irqgate`, `vpcie66`
+  `cudy-vpcie`, `reboot6764` `cudy-reboot`, `cascade6764` `cudy-h-wan`; the
+  `wifi66` init script and uci config are `cudy-wifi` / `cudy_wifi`,
+  `netspread` is `cudy-netspread`, `wl66ctl`/`wl66-chan`/`wl66-apsta` are
+  `cudy-wifi-ctl/-chan/-apsta`. The full list, and what keeps its name and
+  why, is under "Names" in the README. The first boot copies
+  `/etc/config/wifi66` to `/etc/config/cudy_wifi` (`sysport66` becomes
+  `cudy_eth`). The Ethernet off switch is now
+  `uci set cudy_wifi.settings.cudy_eth=0; uci commit cudy_wifi; reboot`.
+- `cudy-wifi` and `cudy-netspread` leave the board to cudywrd when cudywrd
+  0.2.0 or newer is installed and enabled; releases now ask for cudywrd
+  0.2.0 (`min_cudywrd`), and `manifest.json` is format 2, one bootfs per
+  board.
+
 ## v0.1.1
 
 - sysport66, a new driver for the SoC's Ethernet DMA, replaces that part of
