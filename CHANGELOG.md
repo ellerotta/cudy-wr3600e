@@ -6,6 +6,8 @@ fails the build on purpose.
 
 ## Unreleased
 
+## v0.1.1
+
 - sysport66, a new driver for the SoC's Ethernet DMA, replaces that part of
   the port's enet6764: receive interrupt instead of a 10 ms poll, zero-copy
   receive, a real transmit ring. On our unit ping to the router went from
