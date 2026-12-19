@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // SPDX-License-Identifier: GPL-2.0-only
 const DOC = `cudy-install.ts - install the Linux 6.6 / OpenWrt 24.10 firmware on a
-Cudy WR3600 or WR3600E (BCM6764) from your computer, over the network, without
-UART, TFTP recovery or the bootloader.
+Cudy WR3600 (R77), WR3600H (R69) or WR3600E (R82) (BCM6764) from your
+computer, over the network, without UART, TFTP recovery or the bootloader.
 
 What it does, step by step:
 
@@ -28,11 +28,13 @@ ssh-keygen). Linux and macOS work; on Windows the password prompt echoes.
 
 Usage:
     bun cudy-install.ts --router 192.168.10.1 --password 'WebUiPassword' \\
-        --no-commit cudy-wr3600e-sysupgrade-X.Y.Z.tar
+        --no-commit cudy-wr3600-sysupgrade-X.Y.Z.tar
 
     bun cudy-install.ts --router 192.168.10.1 --password 'WebUiPassword' \\
-        --no-commit bootfs-wr3600e.itb rootfs-wr3600e.sq
-        (the same two images as separate files)
+        --no-commit cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq
+        (the two images as separate files; the bootfs must be the one for
+        this board: r77 WR3600, r69 WR3600H, r82 WR3600E. From the tar the
+        installer takes the bootfs of the board it finds)
 
     bun cudy-install.ts --router 192.168.10.1 --password ... --ssh-only
         (only turn on root SSH, then stop; e.g. to look around first)
@@ -204,9 +206,27 @@ export async function imageBoard(path: string): Promise<string | null> {
 	return /Broadcom BCM96764\/(R\d+)/.exec(s)?.[1] ?? null;
 }
 
-const TAR_BOOTFS = "bootfs-release.itb";
+export const BOARDS = ["R77", "R69", "R82"];
+export const BOARD_PROBE_SH = "cat /proc/device-tree/model 2>/dev/null; echo; uname -r; " +
+	"which ubiupdatevol bcm_bootstate; bcm_bootstate 2>&1 | grep -m1 committed; " +
+	"for f in /proc/device-tree/*/sf2*/ports/port_sgmii1/status /proc/device-tree/sf2*/ports/port_sgmii1/status; do " +
+	"[ -f \"$f\" ] && echo \"sgmii1 $(tr -d '\\000' < \"$f\")\"; done";
+
+// the port's WR3600H tree keeps the R77 model and enables port_sgmii1
+export function boardOf(out: string): string | null {
+	const b = /BCM96764\/(R\d+)/.exec(out)?.[1] ?? null;
+	return b === "R77" && /^sgmii1 okay$/m.test(out) ? "R69" : b;
+}
+
+const TAR_BOOTFS = ["bootfs-r77.itb", "bootfs-r69.itb", "bootfs-r82.itb", "bootfs-release.itb"];
 const TAR_ROOTFS = "rootfs.sq";
 const TAR_SUMS = "SHA256SUMS";
+const TAR_HOLDS = `bootfs-<board>.itb or bootfs-release.itb, ${TAR_ROOTFS} and ${TAR_SUMS}`;
+
+export function tarBootfsFor(board: string, names: string[]): string | null {
+	const own = `bootfs-${board.toLowerCase()}.itb`;
+	return names.includes(own) ? own : names.includes("bootfs-release.itb") ? "bootfs-release.itb" : null;
+}
 
 export function readSysupgradeTar(data: Uint8Array, what: string) {
 	const latin1 = new TextDecoder("latin1");
@@ -225,22 +245,24 @@ export function readSysupgradeTar(data: Uint8Array, what: string) {
 		const type = field(156, 1);
 		off += 512;
 		if (type !== "x" && type !== "g") {
-			if ((type !== "0" && type !== "") || ![TAR_BOOTFS, TAR_ROOTFS, TAR_SUMS].includes(name))
-				die(`unexpected '${name}' in ${what} (a sysupgrade tar holds ${TAR_BOOTFS}, ${TAR_ROOTFS} and ${TAR_SUMS})`);
+			if ((type !== "0" && type !== "") || ![...TAR_BOOTFS, TAR_ROOTFS, TAR_SUMS].includes(name))
+				die(`unexpected '${name}' in ${what} (a sysupgrade tar holds ${TAR_HOLDS})`);
 			members.set(name, data.subarray(off, off + size));
 		}
 		off += Math.ceil(size / 512) * 512;
 	}
-	const bootfs = members.get(TAR_BOOTFS), rootfs = members.get(TAR_ROOTFS), sums = members.get(TAR_SUMS);
-	if (!bootfs || !rootfs) die(`${what} has no ${bootfs ? TAR_ROOTFS : TAR_BOOTFS}`);
+	const bootfs = new Map(TAR_BOOTFS.filter((n) => members.has(n)).map((n) => [n, members.get(n)!]));
+	const rootfs = members.get(TAR_ROOTFS), sums = members.get(TAR_SUMS);
+	if (!bootfs.size) die(`${what} has no bootfs`);
+	if (!rootfs) die(`${what} has no ${TAR_ROOTFS}`);
 	if (sums) {
 		const listed = new Map([...latin1.decode(sums).matchAll(/^([0-9a-f]{64}) [ *]?(\S+)$/gm)].map((m) => [m[2], m[1]]));
-		for (const [n, d] of [[TAR_BOOTFS, bootfs!], [TAR_ROOTFS, rootfs!]] as const) {
+		for (const [n, d] of [...bootfs, [TAR_ROOTFS, rootfs!] as const]) {
 			if (!listed.has(n)) die(`${TAR_SUMS} in ${what} does not list ${n}`);
 			if (listed.get(n) !== sha256(d)) die(`checksum mismatch inside ${what}: ${n}`);
 		}
 	}
-	return { bootfs: bootfs!, rootfs: rootfs!, verified: !!sums };
+	return { bootfs, rootfs: rootfs!, verified: !!sums };
 }
 
 // ---------------------------------------------------------------------------
@@ -589,7 +611,7 @@ function whichOrDie(deps: Deps, prog: string) {
 // arguments
 // ---------------------------------------------------------------------------
 export type Args = {
-	bootfs?: string; rootfs?: string; router: string; password?: string; slot?: number;
+	bootfs?: string; rootfs?: string; boardBootfs?: Map<string, string>; router: string; password?: string; slot?: number;
 	noCommit: boolean; sshOnly: boolean; dryRun: boolean; key?: string; skipSshSetup: boolean;
 	toStock: boolean; rootPassword: string; force: boolean; help: boolean;
 };
@@ -653,27 +675,36 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 	if (!a.sshOnly && a.bootfs && !a.rootfs) {
 		if (!existsSync(a.bootfs) || !statSync(a.bootfs).isFile()) die("no such file: " + a.bootfs);
 		const img = readSysupgradeTar(await Bun.file(a.bootfs).bytes(), basename(a.bootfs));
-		say(`${basename(a.bootfs)}: ${TAR_BOOTFS} and ${TAR_ROOTFS}` + (img.verified ? `, ${TAR_SUMS} verified` : ` (no ${TAR_SUMS} in it)`));
+		say(`${basename(a.bootfs)}: ${[...img.bootfs.keys()].join(", ")} and ${TAR_ROOTFS}` + (img.verified ? `, ${TAR_SUMS} verified` : ` (no ${TAR_SUMS} in it)`));
+		for (const [n, d] of img.bootfs)
+			if (d.length > BOOTFS_MAX) die(`${n} is ${d.length} bytes; anything over 27 LEB (${BOOTFS_MAX}) does not boot on this board`);
 		const tmp = mkdtempSync(join(tmpdir(), "cudy-install-"));
 		try {
-			writeFileSync(join(tmp, TAR_BOOTFS), img.bootfs);
+			const boardBootfs = new Map<string, string>();
+			for (const [n, d] of img.bootfs) {
+				writeFileSync(join(tmp, n), d);
+				boardBootfs.set(n, join(tmp, n));
+			}
 			writeFileSync(join(tmp, TAR_ROOTFS), img.rootfs);
-			return await install({ ...a, bootfs: join(tmp, TAR_BOOTFS), rootfs: join(tmp, TAR_ROOTFS) }, deps);
+			return await install({ ...a, bootfs: undefined, boardBootfs, rootfs: join(tmp, TAR_ROOTFS) }, deps);
 		} finally {
 			rmSync(tmp, { recursive: true, force: true });
 		}
 	}
 
 	let bootSha = "", rootSha = "", bootSize = 0;
-	if (!a.sshOnly) {
+	const images = async (bootfs: string) => {
+		[bootSha, rootSha] = [await sha256File(bootfs), await sha256File(a.rootfs!)];
+		say(`bootfs ${basename(bootfs)}  sha256 ${bootSha.slice(0, 16)}`);
+		say(`rootfs ${basename(a.rootfs!)}  sha256 ${rootSha.slice(0, 16)}`);
+		bootSize = fileSize(bootfs);
+		if (bootSize > BOOTFS_MAX) die(`bootfs is ${bootSize} bytes; anything over 27 LEB (${BOOTFS_MAX}) does not boot on this board`);
+	};
+	if (!a.sshOnly && !a.boardBootfs) {
 		if (!a.bootfs || !a.rootfs)
 			die(`${USAGE}\ncudy-install.ts: error: a sysupgrade tar or the bootfs and rootfs files are required (or use --ssh-only)`, 2);
 		for (const p of [a.bootfs!, a.rootfs!]) if (!existsSync(p) || !statSync(p).isFile()) die("no such file: " + p);
-		[bootSha, rootSha] = [await sha256File(a.bootfs!), await sha256File(a.rootfs!)];
-		say(`bootfs ${basename(a.bootfs!)}  sha256 ${bootSha.slice(0, 16)}`);
-		say(`rootfs ${basename(a.rootfs!)}  sha256 ${rootSha.slice(0, 16)}`);
-		bootSize = fileSize(a.bootfs!);
-		if (bootSize > BOOTFS_MAX) die(`bootfs is ${bootSize} bytes; anything over 27 LEB (${BOOTFS_MAX}) does not boot on this board`);
+		await images(a.bootfs!);
 	}
 
 	// ---- keys -----------------------------------------------------------
@@ -735,14 +766,15 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 	}
 
 	const ssh = new Ssh(deps, a.router, SSH_PORT, key);
-	let r = await ssh.run("cat /proc/device-tree/model 2>/dev/null; echo; uname -r; " +
-		"which ubiupdatevol bcm_bootstate; bcm_bootstate 2>&1 | grep -m1 committed", false);
+	let r = await ssh.run(BOARD_PROBE_SH, false);
 	const out = r.stdout.trim();
 	if (r.code !== 0 || !out.includes("ubiupdatevol"))
 		die(`cannot run commands over SSH, or ubiupdatevol is missing:\n${out}\n${r.stderr}`);
 	say("router: " + out.split("\n").filter(Boolean).join(" | "));
 	if (!out.includes("6764")) die(`this does not look like a BCM6764 board (model: ${out.split("\n")[0]})`);
-	const board = /BCM96764\/(R\d+)/.exec(out)?.[1] ?? null;
+	const board = boardOf(out);
+	if (!board || !BOARDS.includes(board))
+		die(`unknown board ${board ?? "(no BCM96764/Rnn model)"}: this firmware is for the WR3600 (R77), WR3600H (R69) and WR3600E (R82)`);
 
 	// Which slot does the factory firmware run from? It changes with every
 	// stock update (each one writes the inactive slot and commits it), so it
@@ -754,10 +786,16 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 	say(`stock runs from slot ${running} (committed ${committed}); installing into slot ${target}`);
 	if (a.sshOnly) return say(`done. Connect with: ssh -p ${SSH_PORT} -i ${key} root@${a.router}`);
 
-	const imgBoard = await imageBoard(a.bootfs!);
-	if ((board === "R82" || imgBoard === "R82") && board !== imgBoard)
-		die(`board ${board ?? "None"} but the bootfs is built for ${imgBoard ?? "None"}: refusing (the WR3600E needs the cudy-wr3600e images, the WR3600 the upstream port's)`);
-	say(`board ${board ?? "None"}, bootfs for ${imgBoard ?? "None"}`);
+	let bootfs = a.bootfs!;
+	if (a.boardBootfs) {
+		const n = tarBootfsFor(board!, [...a.boardBootfs.keys()]) ?? die(`the sysupgrade tar has no bootfs for this board (${board})`);
+		bootfs = a.boardBootfs.get(n)!;
+		await images(bootfs);
+	}
+	const imgBoard = await imageBoard(bootfs);
+	if (board !== imgBoard)
+		die(`board ${board} but the bootfs is built for ${imgBoard ?? "no known board"}: refusing`);
+	say(`board ${board}, bootfs for ${imgBoard}`);
 
 	const [bvol, rvol] = SLOT_VOLUMES[target];
 	const rootSize = fileSize(a.rootfs!);
@@ -766,7 +804,7 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 			writeGuard(target, running, vol);
 			await growVolume(ssh, vol, size, false);
 		}
-		say(`dry run: would write slot ${target}: ${bvol} <- ${basename(a.bootfs!)} (${bootSize} bytes), ${rvol} <- ${basename(a.rootfs!)} (${rootSize} bytes)`);
+		say(`dry run: would write slot ${target}: ${bvol} <- ${basename(bootfs)} (${bootSize} bytes), ${rvol} <- ${basename(a.rootfs!)} (${rootSize} bytes)`);
 		say(a.noCommit
 			? `dry run: then boot slot ${target} ONCE (slot ${running} stays committed) and reboot`
 			: `dry run: then commit slot ${target} (bcm_bootstate +${target}) and reboot`);
@@ -775,7 +813,7 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 
 	// ---- 3: copy ----------------------------------------------------------
 	say("copying images to /tmp on the router (rootfs is ~24 MB, be patient)");
-	await ssh.scp(a.bootfs!, "/tmp/bootfs.itb");
+	await ssh.scp(bootfs, "/tmp/bootfs.itb");
 	await ssh.scp(a.rootfs!, "/tmp/rootfs.sq");
 	r = await ssh.run("sha256sum /tmp/bootfs.itb /tmp/rootfs.sq");
 	const got = new Map(r.stdout.split("\n").filter((l) => l.trim()).map((l) => {

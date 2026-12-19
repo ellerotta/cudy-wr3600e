@@ -14,11 +14,13 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const sha = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
 // a bootfs only needs the device-tree model string for the board check
-const bootR82 = join(dir, "bootfs-wr3600e.itb");
-const bootR77 = join(dir, "bootfs-release.itb");
+const bootR82 = join(dir, "cudy-wr3600-bootfs-r82.itb");
+const bootR77 = join(dir, "cudy-wr3600-bootfs-r77.itb");
+const bootR69 = join(dir, "cudy-wr3600-bootfs-r69.itb");
 const rootfs = join(dir, "rootfs.sq");
 writeFileSync(bootR82, "\xd0\x0d\xfe\xed....model\0Broadcom BCM96764/R82\0....");
 writeFileSync(bootR77, "\xd0\x0d\xfe\xed....model\0Broadcom BCM96764/R77\0....");
+writeFileSync(bootR69, "\xd0\x0d\xfe\xed....model\0Broadcom BCM96764/R69\0....");
 writeFileSync(rootfs, Buffer.alloc(300_000, 7));
 
 function ustar(entries: [string, Uint8Array | string][], magic = "ustar\x0000") {
@@ -36,6 +38,15 @@ function ustar(entries: [string, Uint8Array | string][], magic = "ustar\x0000") 
 		blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
 	}
 	return Buffer.concat([...blocks, Buffer.alloc(1024)]);
+}
+async function unifiedTar(boards: [string, string][] = [["bootfs-r77.itb", bootR77], ["bootfs-r69.itb", bootR69], ["bootfs-r82.itb", bootR82]]) {
+	const entries: [string, Uint8Array | string][] = [];
+	for (const [n, f] of boards) entries.push([n, await Bun.file(f).bytes()]);
+	entries.push(["rootfs.sq", await Bun.file(rootfs).bytes()]);
+	entries.push(["SHA256SUMS", entries.map(([n, d]) => `${sha(d)}  ${n}\n`).join("")]);
+	const p = join(dir, `cudy-wr3600-sysupgrade-${Math.random().toString(16).slice(2)}.tar`);
+	writeFileSync(p, ustar(entries));
+	return p;
 }
 async function sysupgradeTar(bootfs: string, sums?: string, magic?: string) {
 	const [b, r] = [await Bun.file(bootfs).bytes(), await Bun.file(rootfs).bytes()];
@@ -56,7 +67,7 @@ const probe = (cmdlineSlot: 4 | 6, committed: 1 | 2, booted = cmdlineSlot === 4 
 	`BOOTED ${booted}`, `RDMETA committed ${committed} valid 1,2`,
 ].join("\n");
 
-type Board = "R82" | "R77";
+type Board = "R82" | "R77" | "R69" | "R69port" | "R99";
 /** A fake router behind ssh/scp: records every command, answers like stock. */
 function fakeRouter(board: Board = "R82") {
 	const calls: string[] = [];
@@ -85,7 +96,8 @@ function fakeRouter(board: Board = "R82") {
 			const cmd = argv[argv.length - 1];
 			calls.push(cmd);
 			if (cmd.includes("/proc/device-tree/model"))
-				return ok(`Broadcom BCM96764/${board}\n4.19.294\n/usr/sbin/ubiupdatevol\n/usr/bin/bcm_bootstate\nrd_metadata: committed 2 valid 1,2`);
+				return ok(`Broadcom BCM96764/${board === "R69port" ? "R77" : board}\n4.19.294\n/usr/sbin/ubiupdatevol\n/usr/bin/bcm_bootstate\nrd_metadata: committed 2 valid 1,2\n` +
+					`sgmii1 ${board === "R69port" || board === "R69" ? "okay" : "disabled"}\n`);
 			if (cmd.includes("CMDLINE")) return ok(probe(6, 2));
 			if (cmd.includes("usable_eb_size")) return ok(cmd.includes("apply=1") ? "GREW 1 2" : "WOULDGROW 23363584 24887296");
 			if (cmd.startsWith("sha256sum /tmp/"))
@@ -96,7 +108,7 @@ function fakeRouter(board: Board = "R82") {
 			return ok();
 		},
 	};
-	return { deps, calls, said, setResetReason: (v: string) => (resetReason = v) };
+	return { deps, calls, said, files, setResetReason: (v: string) => (resetReason = v) };
 }
 const writes = (calls: string[]) => calls.filter((c) => /ubiupdatevol \/dev|ubirsvol \/dev|bcm_bootstate \+|reset_reason|reboot|^scp/.test(c) && !c.includes("apply=0"));
 
@@ -176,7 +188,7 @@ describe("install flow against a fake router", () => {
 		expect(await main([...base, "--dry-run", bootR82, rootfs], f.deps)).toBe(0);
 		expect(writes(f.calls)).toEqual([]);
 		expect(f.said).toContain("stock runs from slot 2 (committed 2); installing into slot 1");
-		expect(f.said.join("\n")).toContain("dry run: would write slot 1: /dev/ubi0_3 <- bootfs-wr3600e.itb");
+		expect(f.said.join("\n")).toContain("dry run: would write slot 1: /dev/ubi0_3 <- cudy-wr3600-bootfs-r82.itb");
 		expect(f.said.join("\n")).toContain("/dev/ubi0_4 holds 23363584 bytes; it would be grown");
 	});
 	test("refuses a WR3600 (R77) bootfs on a WR3600E", async () => {
@@ -229,6 +241,29 @@ describe("install flow against a fake router", () => {
 	test("refuses the WR3600 (R77) sysupgrade tar on a WR3600E", async () => {
 		const f = fakeRouter("R82");
 		expect(await main([...base, "--no-commit", await sysupgradeTar(bootR77)], f.deps)).toBe(1);
+		expect(writes(f.calls)).toEqual([]);
+	});
+	test("the unified tar installs the bootfs of the board it finds", async () => {
+		for (const [board, want] of [["R82", bootR82], ["R77", bootR77], ["R69", bootR69], ["R69port", bootR69]] as const) {
+			const f = fakeRouter(board);
+			expect(await main([...base, "--no-commit", await unifiedTar()], f.deps)).toBe(0);
+			expect(f.files.get("/tmp/bootfs.itb")).toBe(sha(await Bun.file(want).bytes()));
+			expect(f.said).toContain(`board ${board === "R69port" ? "R69" : board}, bootfs for ${board === "R69port" ? "R69" : board}`);
+		}
+	});
+	test("refuses a tar without a bootfs for the board", async () => {
+		const f = fakeRouter("R77");
+		expect(await main([...base, "--no-commit", await unifiedTar([["bootfs-r82.itb", bootR82]])], f.deps)).toBe(1);
+		expect(writes(f.calls)).toEqual([]);
+	});
+	test("refuses an unknown board", async () => {
+		const f = fakeRouter("R99");
+		expect(await main([...base, "--no-commit", await unifiedTar()], f.deps)).toBe(1);
+		expect(writes(f.calls)).toEqual([]);
+	});
+	test("refuses the R77 bootfs on a WR3600H whose tree says R77", async () => {
+		const f = fakeRouter("R69port");
+		expect(await main([...base, bootR77, rootfs], f.deps)).toBe(1);
 		expect(writes(f.calls)).toEqual([]);
 	});
 	test("a single file that is not a tar is refused before anything runs", async () => {
