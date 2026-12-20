@@ -13,6 +13,7 @@ die() { printf 'stage.sh: %s\n' "$*" >&2; exit 1; }
 
 git -C "$O" reset -q --hard "$OPENWRT_COMMIT"
 git -C "$O" clean -q -fd -- target package include scripts config toolchain tools
+rm -rf "$T" "$P"
 git -C "$TP" reset -q --hard "$TP_COMMIT"
 git -C "$TP" clean -q -fdx
 git -C "$PT" reset -q --hard "$PORT_COMMIT"
