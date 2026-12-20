@@ -130,6 +130,24 @@ else
 fi
 say "running slot $RUN ($ROOTDEV); updating slot $TGT ($BVOL, $RVOL)"
 
+# U-Boot of the 25.12 images passes ubi.block=0,<running> only: the other
+# slot's ubiblock is made here when missing and removed again afterwards
+BLK_MADE=
+blk_up() {
+	if [ ! -b "$UBIBLK" ]; then
+		command -v ubiblock >/dev/null || return 1
+		ubiblock -c "$RVOL" >/dev/null 2>&1 || return 1
+		BLK_MADE=1
+	fi
+	i=0; while [ ! -b "$UBIBLK" ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done
+	[ -b "$UBIBLK" ]
+}
+blk_down() {
+	[ -n "$BLK_MADE" ] || return 0
+	ubiblock -r "$RVOL" >/dev/null 2>&1 || say "WARNING: could not remove $UBIBLK again"
+	BLK_MADE=
+}
+
 meta() { head -c 1280 "/dev/ubi0_$1" 2>/dev/null | tr '\000' '\n' | sed -n 's/^.*COMMITTED=\([12]\).*$/\1/p' | head -n1; }
 committed_is_running() {
 	m1=$(meta 1)
@@ -161,10 +179,11 @@ fi
 # ---------------------------------------------------------------------------
 FOREIGN=1
 mkdir -p /tmp/upd66-mnt
-if [ -b "$UBIBLK" ] && mount -t squashfs -o ro "$UBIBLK" /tmp/upd66-mnt 2>/dev/null; then
+if blk_up && mount -t squashfs -o ro "$UBIBLK" /tmp/upd66-mnt 2>/dev/null; then
 	[ ! -f /tmp/upd66-mnt/etc/cudy-release ] || FOREIGN=0
 	umount /tmp/upd66-mnt 2>/dev/null || true
 fi
+blk_down
 if [ "$FOREIGN" = 1 ]; then
 	if [ "$FORCE" != 1 ]; then
 		die "slot $TGT holds a foreign rootfs (the factory firmware?) or none that mounts.
@@ -260,16 +279,16 @@ b=$(dd if="$BVOL" bs=65536 count=$(( (bsize + 65535) / 65536 )) 2>/dev/null \
 [ "$b" = "$bsha" ] || die "bootfs readback mismatch ($b)"
 say "bootfs readback verified"
 
-i=0; while [ ! -b "$UBIBLK" ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done
-[ -b "$UBIBLK" ] || die "no $UBIBLK (the kernel command line should expose both slots)"
+blk_up || { blk_down; die "no $UBIBLK and ubiblock -c $RVOL failed"; }
 mkdir -p /tmp/upd66-mnt
 mount -t squashfs -o ro "$UBIBLK" /tmp/upd66-mnt 2>/dev/null || \
-	die "the rootfs just written to slot $TGT does not mount"
+	{ blk_down; die "the rootfs just written to slot $TGT does not mount"; }
 v=$(sed -n 's/^version=//p' /tmp/upd66-mnt/etc/cudy-release 2>/dev/null)
 keep=
 [ -x /tmp/upd66-mnt/usr/sbin/cudy-trial-keep ] && [ -f /tmp/upd66-mnt/lib/preinit/77_cudy_trial ] &&
 	[ -f "/tmp/upd66-mnt/usr/share/cudy/meta-committed$TGT.bin" ] && keep=1
 umount /tmp/upd66-mnt 2>/dev/null || true
+blk_down
 [ -n "$v" ] || die "the rootfs in slot $TGT has no /etc/cudy-release"
 say "rootfs mounts, reports version $v"
 

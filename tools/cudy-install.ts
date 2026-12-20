@@ -589,10 +589,12 @@ async function toStock(a: Args, deps: Deps) {
 if [ -x /usr/bin/cudy-update ]; then exec /usr/bin/cudy-update to-stock ${force}; fi
 dev=$(cat /tmp/.cudy-rootdev 2>/dev/null); [ -n "$dev" ] || dev=$(awk '$2=="/rom"{print $1}' /proc/mounts)
 case "$dev" in *ubiblock0_4*) run=1;; *ubiblock0_6*) run=2;; *) echo "cannot tell the running slot"; exit 1;; esac
-other=$((3-run)); [ $other = 1 ] && blk=/dev/ubiblock0_4 || blk=/dev/ubiblock0_6
-mkdir -p /tmp/ts; mount -t squashfs -o ro $blk /tmp/ts 2>/dev/null || { echo "slot $other is empty"; exit 1; }
-if [ -f /tmp/ts/etc/cudy-release ] && [ -z "${force}" ]; then umount /tmp/ts; echo "slot $other is not the factory firmware (--force to boot it anyway)"; exit 1; fi
-umount /tmp/ts
+other=$((3-run)); vol=/dev/ubi0_$((2*other+2)); blk=/dev/ubiblock0_$((2*other+2))
+made=; if [ ! -b $blk ]; then ubiblock -c $vol >/dev/null 2>&1 && made=1; i=0; while [ ! -b $blk ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done; fi
+unblk() { [ -z "$made" ] || ubiblock -r $vol >/dev/null 2>&1; }
+mkdir -p /tmp/ts; mount -t squashfs -o ro $blk /tmp/ts 2>/dev/null || { unblk; echo "slot $other is empty"; exit 1; }
+if [ -f /tmp/ts/etc/cudy-release ] && [ -z "${force}" ]; then umount /tmp/ts; unblk; echo "slot $other is not the factory firmware (--force to boot it anyway)"; exit 1; fi
+umount /tmp/ts; unblk
 w=ubiupdatevol; command -v ubiupdatevol >/dev/null || w=ubiwrite
 $w /dev/ubi0_1 /usr/share/cudy/meta-committed$other.bin >/dev/null && $w /dev/ubi0_2 /usr/share/cudy/meta-committed$other.bin >/dev/null || { echo "metadata write failed"; exit 1; }
 sync; echo "slot $other is now the boot slot, rebooting"; ( sleep 2; reboot ) >/dev/null 2>&1 &
