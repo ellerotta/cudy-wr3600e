@@ -17,6 +17,8 @@ import { parseArgs } from "node:util";
 export const FORMAT = 3;
 export const BOOTFS_MAX = 27 * 126976; // the loader does not boot a bigger bootfs
 export const BOARDS = [
+	{ board: "R77", device: "Cudy WR3600", dt_model: "Broadcom BCM96764/R77" },
+	{ board: "R69", device: "Cudy WR3600H", dt_model: "Broadcom BCM96764/R69" },
 	{ board: "R82", device: "Cudy WR3600E", dt_model: "Broadcom BCM96764/R82" },
 ] as const;
 export const bootfsName = (board: string) => `cudy-wr3600-bootfs-${board.toLowerCase()}.itb`;

@@ -28,8 +28,10 @@ First.
 `;
 
 const bootfsOf = (board: string) => `....Broadcom BCM96764/${board}\0....`;
-function release(r82: Uint8Array | string = bootfsOf("R82")) {
+function release(r82: Uint8Array | string = bootfsOf("R82"), r69: Uint8Array | string = bootfsOf("R69")) {
 	const d = mkdtempSync(join(dir, "rel-"));
+	writeFileSync(join(d, "cudy-wr3600-bootfs-r77.itb"), bootfsOf("R77"));
+	writeFileSync(join(d, "cudy-wr3600-bootfs-r69.itb"), r69);
 	writeFileSync(join(d, "cudy-wr3600-bootfs-r82.itb"), r82);
 	writeFileSync(join(d, "cudy-wr3600-rootfs.sq"), Buffer.alloc(1000, 1));
 	writeFileSync(join(d, "install-on-router.sh"), "#!/bin/sh\n");
@@ -58,7 +60,9 @@ describe("manifest", () => {
 	test("lists every file with its real size and sha256, and the pinned sources", async () => {
 		const d = release();
 		const m = await manifest({ ...base, dir: d });
-		expect(m.boards.map((b) => `${b.board} ${b.bootfs}`)).toEqual(["R82 cudy-wr3600-bootfs-r82.itb"]);
+		expect(m.boards.map((b) => `${b.board} ${b.bootfs}`)).toEqual([
+			"R77 cudy-wr3600-bootfs-r77.itb", "R69 cudy-wr3600-bootfs-r69.itb", "R82 cudy-wr3600-bootfs-r82.itb",
+		]);
 		expect(m.base.openwrt.version).toBe("25.12.6");
 		expect(buildSh).toContain(`OPENWRT_COMMIT=${m.base.openwrt.commit}`);
 		expect(m.base.linux).toBe("6.12.123");
@@ -67,11 +71,12 @@ describe("manifest", () => {
 		expect(m.base.port.release).toBe("v2026-11-24-pre");
 		expect(m.base.port.wifi_release).toBe("v2026-09-17");
 		expect(m.files.map((f) => f.name)).toEqual([
-			"cudy-wr3600-bootfs-r82.itb", "cudy-wr3600-rootfs.sq", "install-on-router.sh", "cudy-wr3600-sysupgrade-0.2.0.tar",
+			"cudy-wr3600-bootfs-r77.itb", "cudy-wr3600-bootfs-r69.itb", "cudy-wr3600-bootfs-r82.itb",
+			"cudy-wr3600-rootfs.sq", "install-on-router.sh", "cudy-wr3600-sysupgrade-0.2.0.tar",
 		]);
-		expect(m.files[0]).toMatchObject({ role: "bootfs", board: "R82" });
-		expect(m.files[3]).toMatchObject({ role: "sysupgrade", size: 2048 });
-		const rootfs = m.files[1];
+		expect(m.files[1]).toMatchObject({ role: "bootfs", board: "R69" });
+		expect(m.files[5]).toMatchObject({ role: "sysupgrade", size: 2048 });
+		const rootfs = m.files[3];
 		expect(rootfs.size).toBe(1000);
 		expect(rootfs.sha256).toBe(createHash("sha256").update(Buffer.alloc(1000, 1)).digest("hex"));
 		expect(m.changelog).toBe("Second.");
@@ -94,6 +99,6 @@ describe("manifest", () => {
 		const m = await manifest({ ...base, version: "0.0.0-dev.abc1234", tag: undefined, dir: release() });
 		expect(m.tag).toBeNull();
 		expect(m.changelog).toBe("- something in progress");
-		expect(m.files[3].name).toBe("cudy-wr3600-sysupgrade-0.0.0-dev.abc1234.tar");
+		expect(m.files[5].name).toBe("cudy-wr3600-sysupgrade-0.0.0-dev.abc1234.tar");
 	});
 });
