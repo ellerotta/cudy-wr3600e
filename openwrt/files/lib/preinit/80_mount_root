@@ -44,7 +44,7 @@ cudy_mount_volume() {
 	local dev
 
 	dev="$(find_cudy_vol)" || {
-		ubimkvol ubi0 "$CUDY_VOL_NAME" "$CUDY_VOL_BYTES" >/dev/null 2>&1
+		ubimkvol /dev/ubi0 -N "$CUDY_VOL_NAME" -s "$CUDY_VOL_BYTES" >/dev/null 2>&1
 		dev="$(find_cudy_vol)" || return 1
 	}
 	grep -qw ubifs /proc/filesystems || return 1
@@ -93,18 +93,9 @@ cudy_pivot_overlay() {
 }
 
 mount_cudy_overlay() {
-	local rootdev
-
-	rootdev="$(awk '$2 == "/" { print $1; exit }' /proc/mounts)"
-	[ -n "$rootdev" ] || return 1
-	# The updater needs to know which slot is running; in sysupgrade's ramfs
-	# /rom and / are gone from /proc/mounts, but /tmp is moved along, so the
-	# answer is recorded here. procd mounts /tmp before the preinit runs; the
-	# guard is for a system that is booted some other way.
 	grep -q ' /tmp tmpfs ' /proc/mounts || {
 		mount -t tmpfs -o mode=755,noatime tmpfs /tmp || return 1
 	}
-	echo "$rootdev" > /tmp/.cudy-rootdev 2>/dev/null
 
 	if cudy_mount_volume; then
 		if cudy_pivot_overlay; then

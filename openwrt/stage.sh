@@ -102,7 +102,7 @@ sed -e 's/^CONFIG_VERSION_NUMBER=.*/CONFIG_VERSION_NUMBER="25.12.6"/' \
 sel=(CONFIG_TARGET_ROOTFS_SQUASHFS=y '# CONFIG_TARGET_ROOTFS_INITRAMFS is not set'
 	CONFIG_KERNEL_BUILD_USER='"cudy"' CONFIG_KERNEL_BUILD_DOMAIN='"wr3600e-build"'
 	CONFIG_USE_APK=y CONFIG_PACKAGE_ubi-utils=y CONFIG_PACKAGE_ethtool=y CONFIG_PACKAGE_curl=y
-	CONFIG_PACKAGE_kmod-cudy-ethernet=y CONFIG_PACKAGE_kmod-cudy-eth=y CONFIG_PACKAGE_kmod-cudy-e-wan=y
+	CONFIG_PACKAGE_kmod-cudy-ethernet=y CONFIG_PACKAGE_kmod-cudy-eth=y CONFIG_PACKAGE_kmod-cudy-e-wan=y CONFIG_PACKAGE_kmod-cudy-bootstate=y
 	CONFIG_PACKAGE_ip-tiny=y CONFIG_PACKAGE_luci=y CONFIG_PACKAGE_luci-ssl=y
 	CONFIG_PACKAGE_ppp=y CONFIG_PACKAGE_ppp-mod-pppoe=y CONFIG_PACKAGE_firewall4=y
 	CONFIG_PACKAGE_sing-box=y CONFIG_PACKAGE_kmod-tun=y CONFIG_PACKAGE_kmod-nft-tproxy=y

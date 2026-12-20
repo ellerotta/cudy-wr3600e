@@ -1,26 +1,23 @@
 diff --git a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
-index e632c1a..4392540 100644
+index e632c1a..69653c5 100644
 --- a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
 +++ b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
-@@ -225,6 +225,10 @@ if [ "${kernel%.*}" = 6.12 ]; then
+@@ -225,6 +225,9 @@ if [ "${kernel%.*}" = 6.12 ]; then
  		test -f /etc/cudy-public-release
  		test "$(cat /sys/class/ubi/ubi0_16/name)" = owrt_data
  		;;
 +	r82-cudy66-data)
-+		# wr3600e (r82): settings on the cudy66_data overlay, no installer volumes
 +		grep -qx 'cudy,wr3600e-v1' /tmp/sysinfo/board_name
 +		;;
  	*) exit 1 ;;
  	esac
  	test "$(cat /sys/class/ubi/ubi0/mtd_num)" = 3
-@@ -564,7 +568,16 @@ if [ "$(linux_country)" != "$country" ] ||
+@@ -564,7 +567,14 @@ if [ "$(linux_country)" != "$country" ] ||
  	exit 1
  fi
  # The APs are running on allowed channels. Keep feeding the hardware watchdog.
 -echo 0 > /proc/bcm96764_wdt_kick_secs
-+# r82 trial image: the cudy-platform deadline (900 s, at least 600 s from now)
-+# stays until /etc/cudy-k612-keep exists
-+if grep -qx r82-cudy66-data /etc/cudy-storage-mode && [ ! -f /etc/cudy-k612-keep ]; then
++if grep -qx r82-cudy66-data /etc/cudy-storage-mode && [ -f /tmp/cudy-trial ] && [ ! -f /etc/cudy-keep ]; then
 +	read -r now rest < /proc/uptime
 +	deadline=$((${now%.*} + 600))
 +	[ "$deadline" -ge 900 ] || deadline=900
@@ -44,28 +41,26 @@ index 3c6e716..bb1b0da 100644
  endef
  
 diff --git a/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage b/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
-index f8fef46..7d38da9 100644
+index f8fef46..eb9ccb3 100644
 --- a/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
 +++ b/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
 @@ -27,6 +27,10 @@ load() {
  	dmesg > "$logs/after-$module.log"
  }
  
-+mac_add() { # mac_add <mac> <n>: last octet + n, no carry (bcm_shim's shim_mac_bump)
++mac_add() {
 +	printf '%s:%02x\n' "${1%:*}" $(( (0x${1##*:} + $2) & 255 ))
 +}
 +
  check_cpu_attributes() {
  	[ ! -d /sys/module/h30_rx_snapshot ] || { echo 'RX diagnostic already loaded; save logs'; exit 1; }
  	load h30_rx_snapshot cpu_only=1
-@@ -64,7 +68,20 @@ selftest)
+@@ -64,7 +68,18 @@ selftest)
  	[ ! -d /sys/module/wl ] || { echo 'Run the shim test before loading vendor Wi-Fi'; exit 1; }
  	[ ! -d /sys/module/bcm_shim ] || { echo 'Shim already loaded; self-tests require a fresh RAM boot'; exit 1; }
  	check_cpu_attributes
 -	if [ -f /etc/cudy-public-release ] || [ "${kernel%.*}" = 6.12 ]; then
 +	if grep -qx r82-cudy66-data /etc/cudy-storage-mode 2>/dev/null; then
-+		# wr3600e (r82), as its 24.10 image: base mac from eth1 (sysport puts the
-+		# factory base address there), radios +2/+3, the 24.10 shim's factory nvram
 +		grep -qx 'cudy,wr3600e-v1' /tmp/sysinfo/board_name || exit 1
 +		ET0_MAC=$(cat /sys/class/net/eth1/address)
 +		WL0_MAC=$(mac_add "$ET0_MAC" 2)
@@ -81,7 +76,7 @@ index f8fef46..7d38da9 100644
  		device=/tmp/cudy-device
  		mkdir -p "$device"
 diff --git a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
-index 470eeb5..e8048be 100644
+index 470eeb5..4d40311 100644
 --- a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
 +++ b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
 @@ -348,8 +348,35 @@ static bool file_is(const char *path, const char *value)

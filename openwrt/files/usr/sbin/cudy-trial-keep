@@ -1,0 +1,15 @@
+#!/bin/sh
+# Keep the firmware of a trial boot (cudy-install.ts --no-commit): commit the
+# slot we are running from. A trial leaves the factory slot committed, so
+# without this the next reset of any kind returns to the factory firmware (the
+# loader boots the committed slot; see /lib/preinit/77_cudy_trial).
+set -e
+run=$(cat /tmp/cudy-trial 2>/dev/null || true)
+[ -n "$run" ] || { echo "this boot is not a trial boot; nothing to do"; exit 0; }
+[ "$1" = "--yes" ] || { echo "commits slot $run for good (the other slot stays as the fallback). Re-run with --yes"; exit 1; }
+ubiupdatevol /dev/ubi0_1 "/usr/share/cudy/meta-committed$run.bin"
+ubiupdatevol /dev/ubi0_2 "/usr/share/cudy/meta-committed$run.bin"
+sync
+rm -f /tmp/cudy-trial
+echo 0 > /proc/bcm96764_wdt_kick_secs
+echo "slot $run committed; it stays the boot slot, the trial watchdog deadline is cleared"

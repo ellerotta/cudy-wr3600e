@@ -1,0 +1,52 @@
+#!/bin/sh
+# Cudy BCM6764 port: recognise a one-time trial boot ("cudy-install.ts
+# --no-commit", "COMMIT=no install-on-router.sh"), so cudy-trial-keep can make
+# it permanent.
+#
+# How a trial works (Broadcom TPL, board_tpl.c get_fit_load_vol_id(); the same
+# code is in the WR3600E loader): the installer leaves the factory slot
+# COMMITTED and writes BCM_BOOT_REASON_ACTIVATE (1) into the boot-state
+# register. On the next software reset the TPL reads the register, writes it
+# back shifted up by 8 bits and, because bit 0 was set, boots the NON-committed
+# slot once. Bit 0 is clear from then on, so the next reset of any kind boots
+# the committed factory slot again. The loader does the revert; this hook
+# writes nothing.
+#
+# The TPL boots the non-committed slot only for a one-time boot, so "running
+# slot != COMMITTED" marks the trial. The boot reason is logged as well:
+# ACTIVATE sits in bits 8..11 after the TPL's shift. It comes from the kernel
+# log ("bcm96764: marker channel up, reset_reason=..."), which the kernel
+# prints after keeping bits 8..23 and before /init overwrites the whole
+# register with 0x20013434 and its stage marks; reading the register here
+# would only show the port's own value.
+
+cudy_trial_log() { echo "cudy-trial: $*" > /dev/kmsg 2>/dev/null; }
+
+cudy_trial() {
+	local mm b dev='' run cur rr why
+
+	mm=$(awk '$5 == "/" { for (i = 7; i < NF; i++) if ($i == "-") { if ($(i + 1) == "squashfs") print $3; break } }' /proc/self/mountinfo)
+	for b in /sys/class/block/ubiblock0_*; do
+		[ -n "$mm" ] && [ "$(cat "$b/dev" 2>/dev/null)" = "$mm" ] && dev=/dev/${b##*/}
+	done
+	[ -n "$dev" ] && echo "$dev" > /tmp/.cudy-rootdev
+	case "$dev" in
+	*/ubiblock0_4) run=1 ;;
+	*/ubiblock0_6) run=2 ;;
+	*) return 0 ;;
+	esac
+	cur=$(head -c 1280 /dev/ubi0_1 2>/dev/null | tr '\000' '\n' | sed -n 's/^.*COMMITTED=\([12]\).*$/\1/p' | head -n1)
+	[ -n "$cur" ] && [ "$cur" != "$run" ] || return 0
+	rr=$(dmesg 2>/dev/null | sed -n 's/^.*bcm96764: marker channel up, reset_reason=\([0-9a-f]\{8\}\).*$/\1/p' | tail -n1)
+	if [ -z "$rr" ]; then
+		why="boot reason not in the kernel log"
+	elif [ $(((0x$rr >> 8) & 0xf)) -eq 1 ]; then
+		why="boot reason 0x$rr: ACTIVATE"
+	else
+		why="boot reason 0x$rr: not ACTIVATE"
+	fi
+	echo "$run" > /tmp/cudy-trial
+	cudy_trial_log "one-time boot of slot $run ($why); slot $cur stays committed, the next reset returns to it. Keep this firmware with: cudy-trial-keep --yes"
+}
+
+boot_hook_add preinit_main cudy_trial
