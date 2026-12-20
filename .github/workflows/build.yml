@@ -41,14 +41,14 @@ jobs:
         run: |
           dtc -I dts -O dtb -q -o "$RUNNER_TEMP/r82.dtb" dts/fdt_96764SV1-66-R82.dts
           cmp "$RUNNER_TEMP/r82.dtb" dts/fdt_96764SV1-66-R82.dtb
-          dtc -I dts -O dtb -q -o "$RUNNER_TEMP/r82-612.dtb" dts/fdt_96764SV1-612-R82.dts
+          for b in R77 R69 R82; do dtc -I dts -O dtb -q -o "$RUNNER_TEMP/$b-612.dtb" "dts/fdt_96764SV1-612-$b.dts"; done
       - name: Shell scripts
         run: |
           shellcheck -S warning build.sh scripts/*.sh openwrt/stage.sh
           shellcheck -S warning -s sh -e SC3043 tools/install-on-router.sh openwrt/files/usr/bin/update-from-release.sh \
             openwrt/files/usr/sbin/cudy-trial-keep openwrt/files/lib/upgrade/platform.sh openwrt/files/lib/preinit/* \
             openwrt/files/etc/init.d/cudy-platform openwrt/files/etc/uci-defaults/* \
-            openwrt/package/cudy-eth/files/* openwrt/package/cudy-e-wan/files/*
+            openwrt/package/cudy-eth/files/* openwrt/package/cudy-e-wan/files/* openwrt/package/cudy-h-wan/files/*
 
   build:
     needs: checks

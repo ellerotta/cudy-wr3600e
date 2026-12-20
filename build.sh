@@ -1,18 +1,19 @@
 #!/bin/bash
-# Build OpenWrt 25.12.6 with Linux 6.12.123 for the Cudy WR3600E (board R82)
-# in a podman container.
+# Build OpenWrt 25.12.6 with Linux 6.12.123 for the Cudy WR3600 (board R77),
+# WR3600H (R69) and WR3600E (R82) in a podman container: one rootfs, a bootfs
+# per board.
 #
 #   ./build.sh            container + fetch + prepare + world + images
 #   ./build.sh container  build the container image (debian, pinned digest)
 #   ./build.sh fetch      clone OpenWrt, the 25.12 port and the 24.10 port at
 #                         their pinned commits, download the kernel and the
 #                         port's release files into $WORK/dl (sha256-pinned)
-#   ./build.sh prepare    stage the bcm6764 target for the R82 (openwrt/stage.sh),
+#   ./build.sh prepare    stage the bcm6764 target (openwrt/stage.sh),
 #                         feeds, .config
 #   ./build.sh world      make download + make
 #   ./build.sh images     bootfs, rootfs and checksums into $WORK/out
 #
-# Output: $WORK/out/{cudy-wr3600-bootfs-r82.itb,cudy-wr3600-rootfs.sq,
+# Output: $WORK/out/{cudy-wr3600-bootfs-{r77,r69,r82}.itb,cudy-wr3600-rootfs.sq,
 # install-on-router.sh,cudy-install.ts,packages.manifest,cudy-release,SHA256SUMS}.
 # scripts/release.sh packs them. Every step but "container" runs inside the
 # container; the host needs bash, podman and about 25 GB in $WORK.
@@ -144,21 +145,23 @@ world() {
 
 images() {
 	say "images into /work/out"
-	local bin=openwrt/bin/targets/bcm6764/generic K I=/work/img max=$((27 * 126976)) bsz
+	local bin=openwrt/bin/targets/bcm6764/generic K I=/work/img max=$((27 * 126976)) bsz b
 	K=$(echo openwrt/build_dir/target-*/linux-bcm6764_generic/linux-"$KVER")
 	[ -f "$K/arch/arm/boot/Image" ] || die "no kernel Image in $K; run ./build.sh world"
 	rm -rf "$I" out
 	mkdir -p "$I" out
 	# the release recipe: LZMA SDK 4.65 -d23, the port's release FIT as the template
 	openwrt/staging_dir/host/bin/lzma e "$K/arch/arm/boot/Image" "$I/Image.lzma" -d23 > /dev/null
-	"$K/scripts/dtc/dtc" -I dts -O dtb -q -o "$I/r82.dtb" /src/dts/fdt_96764SV1-612-R82.dts
 	"$K/scripts/dtc/dtc" -I dtb -O dts -q dl/rel-bootfs-release.itb > "$I/rel.its"
-	bun /src/tools/fit.ts its "$I/rel.its" "$I/Image.lzma" "$I/r82.dtb" "$I/new.its"
-	"$K/scripts/dtc/dtc" -I dts -O dtb -q -o out/cudy-wr3600-bootfs-r82.itb "$I/new.its"
-	bun /src/tools/fit.ts verify dl/rel-bootfs-release.itb out/cudy-wr3600-bootfs-r82.itb "$I/Image.lzma" "$I/r82.dtb"
-	bsz=$(stat -c%s out/cudy-wr3600-bootfs-r82.itb)
-	[ "$bsz" -le "$max" ] || die "bootfs is $bsz bytes, over 27 LEB ($max)"
-	echo "bootfs: $bsz bytes, $(( (bsz + 126975) / 126976 )) of 27 LEB"
+	for b in R77 R69 R82; do
+		"$K/scripts/dtc/dtc" -I dts -O dtb -q -o "$I/$b.dtb" "/src/dts/fdt_96764SV1-612-$b.dts"
+		bun /src/tools/fit.ts its "$I/rel.its" "$I/Image.lzma" "$I/$b.dtb" "$I/$b.its"
+		"$K/scripts/dtc/dtc" -I dts -O dtb -q -o "out/cudy-wr3600-bootfs-${b,,}.itb" "$I/$b.its"
+		bun /src/tools/fit.ts verify dl/rel-bootfs-release.itb "out/cudy-wr3600-bootfs-${b,,}.itb" "$I/Image.lzma" "$I/$b.dtb"
+		bsz=$(stat -c%s "out/cudy-wr3600-bootfs-${b,,}.itb")
+		[ "$bsz" -le "$max" ] || die "$b bootfs is $bsz bytes, over 27 LEB ($max)"
+		echo "bootfs $b: $bsz bytes, $(( (bsz + 126975) / 126976 )) of 27 LEB"
+	done
 	grep -a -m1 -o 'Linux version [^#]*#0 SMP [A-Za-z0-9: ]*' "$K/arch/arm/boot/Image"
 	cp "$bin/openwrt-25.12.6-bcm6764-generic-cudy_wr3600-v1-squashfs-rootfs.squashfs" out/cudy-wr3600-rootfs.sq
 	cp "$bin/openwrt-25.12.6-bcm6764-generic-cudy_wr3600-v1.manifest" out/packages.manifest
@@ -166,7 +169,8 @@ images() {
 	[ "$(sed -n 's/^version=//p' out/cudy-release)" = "$VER" ] ||
 		die "the rootfs is not version $VER: run ./build.sh prepare world again"
 	install -m 0644 /src/tools/install-on-router.sh /src/tools/cudy-install.ts out/
-	(cd out && sha256sum cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq install-on-router.sh cudy-install.ts \
+	(cd out && sha256sum cudy-wr3600-bootfs-r77.itb cudy-wr3600-bootfs-r69.itb cudy-wr3600-bootfs-r82.itb \
+		cudy-wr3600-rootfs.sq install-on-router.sh cudy-install.ts \
 		packages.manifest cudy-release > SHA256SUMS && cat SHA256SUMS)
 }
 
