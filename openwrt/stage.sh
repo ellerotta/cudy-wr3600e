@@ -39,13 +39,11 @@ for p in "$S"/patches/*.patch; do
 done
 K=$TP/kernel/independent
 TO=$K/openwrt
-mkdir -p "$T/files/arch/arm/mach-bcm" "$T/files/arch/arm/boot/dts/broadcom" "$T/files/drivers/thermal/broadcom"
+mkdir -p "$T/files/arch/arm/mach-bcm" "$T/files/arch/arm/boot/dts/broadcom"
 cp -R "$S/kernel/bcm6764/." "$T/"
 cp "$K/0001-cudy-wr3600-board.patch" "$T/patches-6.12/100-cudy-wr3600-board.patch"
 cp "$K/0004-bcm6764-outer-shareable.patch" "$T/patches-6.12/105-bcm6764-outer-shareable.patch"
-cp "$TO"/wifi-patches-6.12/*.patch "$TO/target/patches-6.12/115-bcm6764-storage-readonly.patch" \
-	"$TO/target/patches-6.6/117-bcm6764-thermal.patch" "$TO/wifi-patches/120-host-libcrypto-static.patch" "$T/patches-6.12/"
-cp "$TO/target/files/drivers/thermal/broadcom/bcm6764_thermal.c" "$T/files/drivers/thermal/broadcom/"
+cp "$TO"/wifi-patches-6.12/*.patch "$T/patches-6.12/"
 cp "$TP/kernel/port/66-patched/arch/arm/mach-bcm/bcm96764.c" "$T/files/arch/arm/mach-bcm/"
 patch -s --batch --no-backup-if-mismatch -d "$T/files" -p1 < "$K/0003-bcm6764-ccb-before-smp.patch"
 cp /src/dts/fdt_96764SV1-612-R82.dts "$T/files/arch/arm/boot/dts/broadcom/bcm96764-cudy.dts"
