@@ -120,7 +120,8 @@ sel=(CONFIG_TARGET_ROOTFS_SQUASHFS=y '# CONFIG_TARGET_ROOTFS_INITRAMFS is not se
 	CONFIG_PACKAGE_ip-tiny=y CONFIG_PACKAGE_luci=y CONFIG_PACKAGE_luci-ssl=y
 	CONFIG_PACKAGE_ppp=y CONFIG_PACKAGE_ppp-mod-pppoe=y CONFIG_PACKAGE_firewall4=y
 	CONFIG_PACKAGE_sing-box=y CONFIG_PACKAGE_kmod-tun=y CONFIG_PACKAGE_kmod-nft-tproxy=y
-	CONFIG_PACKAGE_kmod-nft-socket=y CONFIG_PACKAGE_kmod-cudy-radio-bus=y
+	CONFIG_PACKAGE_kmod-nft-socket=y CONFIG_PACKAGE_kmod-nfnetlink-queue=y CONFIG_PACKAGE_kmod-nft-queue=y
+	CONFIG_PACKAGE_kmod-cudy-radio-bus=y
 	CONFIG_PACKAGE_kmod-cudy-native-cfg80211=y CONFIG_PACKAGE_kmod-cudy-wifi-compat=y
 	CONFIG_PACKAGE_kmod-cudy-wifi-vendor=y CONFIG_PACKAGE_iw=y CONFIG_PACKAGE_cudy-wifi-boot=y
 	CONFIG_PACKAGE_wpad-basic-mbedtls=y CONFIG_PACKAGE_wifi-scripts=y CONFIG_PACKAGE_cudy-wifi-settings=y)
