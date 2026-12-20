@@ -286,10 +286,12 @@ OpenWrt signs its packages with a key it generates per build tree
 (`/etc/apk/keys/public-key.pem` and the apk database change with it), and
 packages outside OpenWrt's git tree (ours, the feeds) take their timestamp
 from the mtime of `scripts/get_source_date_epoch.sh`, which `stage.sh` now
-pins to the OpenWrt commit time. With `APK_SIGNING_KEY_FILE` set to the same
-key, two fresh checkouts of a commit should give the same rootfs; without it,
-only the public key and the apk database differ. The workflow reads such a key
-from the `APK_SIGNING_KEY` secret when it is set.
+pins to the OpenWrt commit time. Measured with the same `APK_SIGNING_KEY_FILE`
+on two fresh checkouts of one commit: identical bootfs, identical files in
+the rootfs, and a different apk database (`/lib/apk/db/installed`,
+`scripts.tar.gz`), because the LuCI feed's packages record their build time as
+file times. Without the key the public key differs too. The workflow reads
+such a key from the `APK_SIGNING_KEY` secret when it is set.
 
 ### Kernel config questions
 
