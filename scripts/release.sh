@@ -115,11 +115,12 @@ $(usign -F -p "$OTA_PUBKEY")).
 
 Everything is built from source by OpenWrt's build system, except the
 proprietary Broadcom Wi-Fi blobs (wl.ko, hnd.ko, wlshared.ko) and the WR3600H's
-blackfin PHY firmware: they come
-from the rootfs of the 24.10 port's release
-$(sed -n 's#^WIFI_REL_URL=.*/download/##p' "$HERE/build.sh") (the firmware from
-$(sed -n 's#^REL_URL=.*/download/##p' "$HERE/build.sh"), unchanged); the blobs are adapted to this kernel at build time by the
-25.12 port's prepare_vendor_wifi.py (pinned input and ABI checks). Sources:
+blackfin PHY firmware. The blobs come from the rootfs of the 24.10 port's release
+$(sed -n 's#^WIFI_REL_URL=.*/download/##p' "$HERE/build.sh") and are adapted to this kernel at build time by the
+25.12 port's prepare_vendor_wifi.py (pinned input and ABI checks). The
+firmware and the R82 serdes microcode are Broadcom's, unchanged, from
+asuswrt-merlin.ng (https://github.com/RMerl/asuswrt-merlin.ng, commit
+$(sed -n 's/^MERLIN_COMMIT=//p' "$HERE/build.sh"), bcmdrivers/opensource/phy). Sources:
 OpenWrt $(sed -n 's/^OPENWRT_TAG=//p' "$HERE/build.sh"), the 25.12 port
 ($(sed -n 's/^TP_URL=//p' "$HERE/build.sh")), the 24.10 port and its release source
 tarball, and this repository at the tag for everything we added.

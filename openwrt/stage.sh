@@ -81,12 +81,20 @@ git -C "$PT" apply "$S/port66-6.12.patch"
 E=$P/cudy-ethernet/src
 rm -f "$E"/*.c "$E"/*.h
 cp "$PT"/port66/enet66/{enet6764.h,pmc6764.c,sf2_6764.c,sysport6764.c} "$E/"
-cp "$PT"/port66/enet66b/{enet66b.h,serdes6764.c,extsw6764.c,merlin16_shortfin_ucode.h} "$E/"
+cp "$PT"/port66/enet66b/{enet66b.h,serdes6764.c,extsw6764.c} "$E/"
+{
+	echo '#ifndef _MERLIN16_SHORTFIN_UCODE_H_'
+	echo '#define _MERLIN16_SHORTFIN_UCODE_H_'
+	sed -e 's/^#define MERLIN16_SHORTFIN_UCODE_IMAGE_\([A-Z]*\) *\([^ ]*\).*/#define MERLIN16_UCODE_\1 \2/' \
+		-e 's/^unsigned char merlin16_shortfin_ucode_image\[MERLIN16_SHORTFIN_UCODE_IMAGE_SIZE\] = {$/static const u8 merlin16_shortfin_ucode[MERLIN16_UCODE_SIZE] = {/' \
+		"$DL/merlin16_shortfin_ucode_image.h"
+	echo '#endif'
+} > "$E/merlin16_shortfin_ucode.h"
+echo "e5e339f0239689570310949e3cb9bd0edf988e76dbc5b451cb220640eb7bb413  $E/merlin16_shortfin_ucode.h" | sha256sum -c --quiet
 cp "$PT"/port66/leds66/leds-bca-cled.c "$E/"
 cp -R "$S/package/." "$P/"
 cp "$PT"/port66/cascade66/cascade6764.c "$P/cudy-h-wan/src/"
-unsquashfs -cat "$DL/rel-rootfs.sq" lib/firmware/blackfin_b0_firmware.bin > "$P/cudy-h-wan/files/blackfin_b0_firmware.bin"
-echo "c63351f36034ceeeb77ad25679039b25df4d2c476667c7ed8e381194a7996fce  $P/cudy-h-wan/files/blackfin_b0_firmware.bin" | sha256sum -c --quiet
+cp "$DL/blackfin_b0_firmware.bin" "$P/cudy-h-wan/files/"
 
 seed=$(mktemp)
 tar -xzOf "$DL/rel-src.tar.gz" cudy-wr3600-6.6-src-2026-11-24/bsp-6.6/compat/shim_nvram_seed.h > "$seed"

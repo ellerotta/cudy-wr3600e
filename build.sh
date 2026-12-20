@@ -6,8 +6,9 @@
 #   ./build.sh            container + fetch + prepare + world + images
 #   ./build.sh container  build the container image (debian, pinned digest)
 #   ./build.sh fetch      clone OpenWrt, the 25.12 port and the 24.10 port at
-#                         their pinned commits, download the kernel and the
-#                         port's release files into $WORK/dl (sha256-pinned)
+#                         their pinned commits, download the kernel, the
+#                         port's release files and broadcom's phy firmware
+#                         from asuswrt-merlin.ng into $WORK/dl (sha256-pinned)
 #   ./build.sh prepare    stage the bcm6764 target (openwrt/stage.sh),
 #                         feeds, .config
 #   ./build.sh world      make download + make
@@ -43,14 +44,17 @@ PORT_URL=https://github.com/nomorecoolnicknames/cudy-wr3600-openwrt
 PORT_COMMIT=5f6668f84f6ab0e57275cb6283a896a7880979fc
 REL_URL=$PORT_URL/releases/download/v2026-11-24-pre
 WIFI_REL_URL=$PORT_URL/releases/download/v2026-09-17
+MERLIN_COMMIT=20f8e49dde8953d0de96bc0301fe5cded77f6624
+MERLIN_RAW=https://raw.githubusercontent.com/RMerl/asuswrt-merlin.ng/$MERLIN_COMMIT/release/src-rt-5.04behnd.4916
 
 # file  sha256  url
 SOURCES="
 linux-$KVER.tar.xz $KSHA https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz
 rel-bootfs-release.itb fd17fcd690e1aa6f141241667f252e87b4290a15a52077f719e1338a07ff5a35 $REL_URL/bootfs-release.itb
 rel-src.tar.gz 2f17e4a92aa8bac28f6001ff1855b5873af1bd980ee18abbb344a5930ccb46a6 $REL_URL/cudy-wr3600-6.6-src-2026-11-24.tar.gz
-rel-rootfs.sq 29c0250ef1e740770560eaca922448488c097e48703257caa4071f87bd46e89f $REL_URL/rootfs.sq
 wifi-reference-rootfs.sq 0684a90947493c7733cecfd3f4f394fbd1fc0b50a88a00a51c1ccda2fa75b534 $WIFI_REL_URL/rootfs.sq
+blackfin_b0_firmware.bin c63351f36034ceeeb77ad25679039b25df4d2c476667c7ed8e381194a7996fce $MERLIN_RAW/bcmdrivers/opensource/phy/firmware/blackfin_b0_firmware.bin
+merlin16_shortfin_ucode_image.h 9ad95303685ba2595e38d3d024d919bdbd2417f48d27da04af271ccbcf44452d $MERLIN_RAW/bcmdrivers/opensource/phy/Serdes146Class/merlin16_shortfin_ucode_image.h
 "
 
 say() { printf '\n### %s\n' "$*"; }
@@ -191,5 +195,5 @@ all)
 	container
 	for s in fetch prepare world images; do in_container "$s"; done
 	;;
-*) sed -n '2,22p' "$0"; exit 2 ;;
+*) sed -n '2,23p' "$0"; exit 2 ;;
 esac
