@@ -38,13 +38,21 @@ say() { echo "==> $*"; kmsg "$*"; }
 die() { echo "ERROR: $*" >&2; kmsg "ERROR: $*"; exit 1; }
 bad() { echo "ERROR: $*" >&2; kmsg "ERROR: $*"; exit 2; }
 
-running_board() { tr -d '\000' < /proc/device-tree/model 2>/dev/null | sed -n 's#.*BCM96764/\(R[0-9]*\).*#\1#p'; }
+running_board() {
+	b=$(tr -d '\000' < /proc/device-tree/model 2>/dev/null | sed -n 's#.*BCM96764/\(R[0-9]*\).*#\1#p')
+	if [ "$b" = R77 ]; then
+		for f in /proc/device-tree/*/sf2*/ports/port_sgmii1/status /proc/device-tree/sf2*/ports/port_sgmii1/status; do
+			if [ -f "$f" ] && [ "$(tr -d '\000' < "$f")" = okay ]; then b=R69; fi
+		done
+	fi
+	echo "$b"
+}
 image_board() { tr '\000' '\n' < "$1" | sed -n 's#.*Broadcom BCM96764/\(R[0-9][0-9]*\).*#\1#p' | head -n1; }
 
 board=$(running_board)
 case "$board" in
-R82) ;;
-*) bad "unknown board '$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)'; this firmware is for the WR3600E (R82)" ;;
+R77 | R69 | R82) ;;
+*) bad "unknown board '$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)'; these images are for the WR3600 (R77), WR3600H (R69) and WR3600E (R82)" ;;
 esac
 bfile=bootfs-r${board#R}.itb
 

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # install-on-router.sh — write the OpenWrt 25.12 firmware into a slot of a
-# Cudy WR3600E (BCM6764, board R82). Runs ON THE ROUTER, on the STOCK firmware,
+# Cudy WR3600 (R77), WR3600H (R69) or WR3600E (R82) (BCM6764). Runs ON THE
+# ROUTER, on the STOCK firmware,
 # over an SSH session you already have (root, port 2222 after the bootstrap).
 #
 #   scp -O -P 2222 -i KEY cudy-wr3600-sysupgrade-X.Y.Z.tar install-on-router.sh root@192.168.10.1:/tmp/
@@ -18,9 +19,14 @@ set -e
 
 fail() { echo "ERROR: $*. Nothing was written." >&2; exit 1; }
 board=$(tr -d '\000' < /proc/device-tree/model 2>/dev/null | sed -n 's#.*BCM96764/\(R[0-9]*\).*#\1#p')
+if [ "$board" = R77 ]; then
+	for f in /proc/device-tree/*/sf2*/ports/port_sgmii1/status /proc/device-tree/sf2*/ports/port_sgmii1/status; do
+		if [ -f "$f" ] && [ "$(tr -d '\000' < "$f")" = okay ]; then board=R69; fi
+	done
+fi
 case "$board" in
-R82) ;;
-*) fail "unknown board '$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)' (this firmware is for the Cudy WR3600E, board R82)" ;;
+R77 | R69 | R82) ;;
+*) fail "unknown board '$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)' (need a Cudy WR3600 R77, WR3600H R69 or WR3600E R82)" ;;
 esac
 bfile=bootfs-r${board#R}.itb
 

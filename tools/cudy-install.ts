@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // SPDX-License-Identifier: GPL-2.0-only
 const DOC = `cudy-install.ts - install the OpenWrt 25.12 / Linux 6.12 firmware on a
-Cudy WR3600E (board R82, BCM6764) from your computer, over the network,
-without UART, TFTP recovery or the bootloader.
+Cudy WR3600 (R77), WR3600H (R69) or WR3600E (R82) (BCM6764) from your
+computer, over the network, without UART, TFTP recovery or the bootloader.
 
 What it does, step by step:
 
@@ -32,7 +32,9 @@ Usage:
 
     bun cudy-install.ts --router 192.168.10.1 --password 'WebUiPassword' \\
         --no-commit cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq
-        (the two images as separate files; the bootfs must be the R82 one)
+        (the two images as separate files; the bootfs must be the one for
+        this board: r77 WR3600, r69 WR3600H, r82 WR3600E. From the tar the
+        installer takes the bootfs of the board it finds)
 
     bun cudy-install.ts --router 192.168.10.1 --password ... --ssh-only
         (only turn on root SSH, then stop; e.g. to look around first)
@@ -204,9 +206,17 @@ export async function imageBoard(path: string): Promise<string | null> {
 	return /Broadcom BCM96764\/(R\d+)/.exec(s)?.[1] ?? null;
 }
 
-export const BOARDS = ["R82"];
+export const BOARDS = ["R77", "R69", "R82"];
 export const BOARD_PROBE_SH = "cat /proc/device-tree/model 2>/dev/null; echo; uname -r; " +
-	"which ubiupdatevol bcm_bootstate; bcm_bootstate 2>&1 | grep -m1 committed";
+	"which ubiupdatevol bcm_bootstate; bcm_bootstate 2>&1 | grep -m1 committed; " +
+	"for f in /proc/device-tree/*/sf2*/ports/port_sgmii1/status /proc/device-tree/sf2*/ports/port_sgmii1/status; do " +
+	"[ -f \"$f\" ] && echo \"sgmii1 $(tr -d '\\000' < \"$f\")\"; done";
+
+// the port's WR3600H tree keeps the R77 model and enables port_sgmii1
+export function boardOf(out: string): string | null {
+	const b = /BCM96764\/(R\d+)/.exec(out)?.[1] ?? null;
+	return b === "R77" && /^sgmii1 okay$/m.test(out) ? "R69" : b;
+}
 
 const TAR_BOOTFS = ["bootfs-r77.itb", "bootfs-r69.itb", "bootfs-r82.itb", "bootfs-release.itb"];
 const TAR_ROOTFS = "rootfs.sq";
@@ -763,9 +773,9 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 		die(`cannot run commands over SSH, or ubiupdatevol is missing:\n${out}\n${r.stderr}`);
 	say("router: " + out.split("\n").filter(Boolean).join(" | "));
 	if (!out.includes("6764")) die(`this does not look like a BCM6764 board (model: ${out.split("\n")[0]})`);
-	const board = /BCM96764\/(R\d+)/.exec(out)?.[1];
+	const board = boardOf(out);
 	if (!board || !BOARDS.includes(board))
-		die(`unsupported board ${board ?? "(no BCM96764/Rnn model)"}: this firmware is for the WR3600E (R82) only`);
+		die(`unknown board ${board ?? "(no BCM96764/Rnn model)"}: this firmware is for the WR3600 (R77), WR3600H (R69) and WR3600E (R82)`);
 
 	// Which slot does the factory firmware run from? It changes with every
 	// stock update (each one writes the inactive slot and commits it), so it
