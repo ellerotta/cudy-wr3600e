@@ -1,5 +1,5 @@
 #!/bin/bash
-# stage the WR3600E (R82) image into /work/openwrt; run by ./build.sh prepare in the container
+# stage the WR3600 (R77), WR3600H (R69) and WR3600E (R82) image into /work/openwrt; run by ./build.sh prepare in the container
 set -euo pipefail
 S=/src/openwrt
 O=/work/openwrt
@@ -84,6 +84,9 @@ cp "$PT"/port66/enet66/{enet6764.h,pmc6764.c,sf2_6764.c,sysport6764.c} "$E/"
 cp "$PT"/port66/enet66b/{enet66b.h,serdes6764.c,extsw6764.c,merlin16_shortfin_ucode.h} "$E/"
 cp "$PT"/port66/leds66/leds-bca-cled.c "$E/"
 cp -R "$S/package/." "$P/"
+cp "$PT"/port66/cascade66/cascade6764.c "$P/cudy-h-wan/src/"
+unsquashfs -cat "$DL/rel-rootfs.sq" lib/firmware/blackfin_b0_firmware.bin > "$P/cudy-h-wan/files/blackfin_b0_firmware.bin"
+echo "c63351f36034ceeeb77ad25679039b25df4d2c476667c7ed8e381194a7996fce  $P/cudy-h-wan/files/blackfin_b0_firmware.bin" | sha256sum -c --quiet
 
 seed=$(mktemp)
 tar -xzOf "$DL/rel-src.tar.gz" cudy-wr3600-6.6-src-2026-11-24/bsp-6.6/compat/shim_nvram_seed.h > "$seed"
@@ -116,7 +119,7 @@ sed -e 's/^CONFIG_VERSION_NUMBER=.*/CONFIG_VERSION_NUMBER="25.12.6"/' \
 sel=(CONFIG_TARGET_ROOTFS_SQUASHFS=y '# CONFIG_TARGET_ROOTFS_INITRAMFS is not set'
 	CONFIG_KERNEL_BUILD_USER='"cudy"' CONFIG_KERNEL_BUILD_DOMAIN='"wr3600e-build"'
 	CONFIG_USE_APK=y CONFIG_PACKAGE_ubi-utils=y CONFIG_PACKAGE_ethtool=y CONFIG_PACKAGE_curl=y
-	CONFIG_PACKAGE_kmod-cudy-ethernet=y CONFIG_PACKAGE_kmod-cudy-eth=y CONFIG_PACKAGE_kmod-cudy-e-wan=y CONFIG_PACKAGE_kmod-cudy-bootstate=y
+	CONFIG_PACKAGE_kmod-cudy-ethernet=y CONFIG_PACKAGE_kmod-cudy-eth=y CONFIG_PACKAGE_kmod-cudy-e-wan=y CONFIG_PACKAGE_kmod-cudy-h-wan=y CONFIG_PACKAGE_kmod-cudy-bootstate=y
 	CONFIG_PACKAGE_ip-tiny=y CONFIG_PACKAGE_luci=y CONFIG_PACKAGE_luci-ssl=y
 	CONFIG_PACKAGE_ppp=y CONFIG_PACKAGE_ppp-mod-pppoe=y CONFIG_PACKAGE_firewall4=y
 	CONFIG_PACKAGE_sing-box=y CONFIG_PACKAGE_kmod-tun=y CONFIG_PACKAGE_kmod-nft-tproxy=y

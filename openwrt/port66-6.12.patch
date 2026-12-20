@@ -23,3 +23,14 @@
  
  /*
   * extsw6764.ko
+--- a/port66/cascade66/cascade6764.c
++++ b/port66/cascade66/cascade6764.c
+@@ -37,7 +37,7 @@
+ #include <linux/firmware.h>
+ #include <linux/device.h>
+ #include <linux/workqueue.h>
+-#include <asm/unaligned.h>
++#include <linux/unaligned.h>
+ 
+ #define DRV "cascade6764"
+ 

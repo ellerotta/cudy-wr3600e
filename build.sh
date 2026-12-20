@@ -48,6 +48,7 @@ SOURCES="
 linux-$KVER.tar.xz $KSHA https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz
 rel-bootfs-release.itb fd17fcd690e1aa6f141241667f252e87b4290a15a52077f719e1338a07ff5a35 $REL_URL/bootfs-release.itb
 rel-src.tar.gz 2f17e4a92aa8bac28f6001ff1855b5873af1bd980ee18abbb344a5930ccb46a6 $REL_URL/cudy-wr3600-6.6-src-2026-11-24.tar.gz
+rel-rootfs.sq 29c0250ef1e740770560eaca922448488c097e48703257caa4071f87bd46e89f $REL_URL/rootfs.sq
 wifi-reference-rootfs.sq 0684a90947493c7733cecfd3f4f394fbd1fc0b50a88a00a51c1ccda2fa75b534 $WIFI_REL_URL/rootfs.sq
 "
 

@@ -1,0 +1,37 @@
+#!/bin/sh
+
+cudy_h_wan_log() { echo "cudy-h-wan: $*" > /dev/kmsg 2>/dev/null; }
+
+cudy_h_wan_board() {
+	case "$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)" in
+	*BCM96764/R69*) return 0 ;;
+	*BCM96764/R77*) ;;
+	*) return 1 ;;
+	esac
+	for cudy_h_wan_f in /proc/device-tree/*/sf2*/ports/port_sgmii1/status /proc/device-tree/sf2*/ports/port_sgmii1/status; do
+		[ -f "$cudy_h_wan_f" ] && [ "$(tr -d '\000' < "$cudy_h_wan_f")" = okay ] && return 0
+	done
+	return 1
+}
+
+cudy_h_wan() {
+	cudy_h_wan_m=/lib/modules/$(uname -r)
+	cudy_h_wan_board || return 0
+	if [ "$(cat /sys/module/enet6764/parameters/wan_port 2>/dev/null)" != 6 ]; then
+		rmmod leds-bca-cled extsw6764 serdes6764 enet6764 2>/dev/null
+		if ! insmod "$cudy_h_wan_m/enet6764.ko" split=1 tag_fmt=1 wan_port=6 ||
+			! insmod "$cudy_h_wan_m/serdes6764.ko" cores=0x3 ||
+			! insmod "$cudy_h_wan_m/extsw6764.ko"; then
+			cudy_h_wan_log "reloading the ethernet modules with the WR3600H wiring failed (see dmesg)"
+		fi
+		insmod "$cudy_h_wan_m/leds-bca-cled.ko" 2>/dev/null
+		cudy_h_wan_log "ethernet modules reloaded with the WR3600H wiring (wan_port 6, serdes cores 0x3)"
+	fi
+	if insmod "$cudy_h_wan_m/cudy-h-wan.ko"; then
+		cudy_h_wan_log "WAN = SF2 port 6 through the 2.5G cascade PHY"
+	else
+		cudy_h_wan_log "cudy-h-wan.ko did not load (see dmesg); WAN not available"
+	fi
+}
+
+boot_hook_add preinit_main cudy_h_wan
