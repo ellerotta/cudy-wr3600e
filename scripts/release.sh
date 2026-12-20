@@ -5,7 +5,7 @@
 #                                      1.2.3), or a dev version of HEAD
 #   scripts/release.sh pack [TAG]      fill $WORK/release from $WORK/out
 #
-# pack writes cudy-wr3600-bootfs-{r77,r69,r82}.itb, cudy-wr3600-rootfs.sq,
+# pack writes cudy-wr3600-bootfs-r82.itb, cudy-wr3600-rootfs.sq,
 # install-on-router.sh, cudy-wr3600-sysupgrade-VERSION.tar, manifest.json(.sig)
 # and SHA256SUMS to $WORK/release, and the release notes to
 # $WORK/release-notes.md.
@@ -20,8 +20,6 @@
 #   WORK                  as for build.sh (./work)
 set -euo pipefail
 
-# Oldest cudywrd that understands this manifest format and these images.
-MIN_CUDYWRD=0.2.0
 USIGN_REPO=https://github.com/openwrt/usign.git
 USIGN_COMMIT=c4c72b1b07945ee192361dc751291a7c98d6adcd
 
@@ -30,7 +28,7 @@ WORK=${WORK:-$HERE/work}
 OUT=$WORK/out REL=$WORK/release
 OTA_PUBKEY=${OTA_PUBKEY:-$HERE/keys/ota.pub}
 
-IMAGES="cudy-wr3600-bootfs-r77.itb cudy-wr3600-bootfs-r69.itb cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq"
+IMAGES="cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq"
 
 die() { printf 'release.sh: %s\n' "$*" >&2; exit 1; }
 
@@ -58,10 +56,11 @@ pack() { # [tag]
 	local tag=${1:-} ver f inside built sys tar
 	ver=$(version "$tag")
 	[ -z "$tag" ] || [ -n "${OTA_SIGNING_KEY_FILE:-}" ] || die "a tagged release must be signed: set OTA_SIGNING_KEY_FILE"
-	for f in $IMAGES install-on-router.sh; do
+	for f in $IMAGES install-on-router.sh cudy-release SHA256SUMS; do
 		[ -f "$OUT/$f" ] || die "$OUT/$f missing; run ./build.sh first"
 	done
-	inside=$("$WORK/tools/local/bin/unsquashfs" -cat "$OUT/cudy-wr3600-rootfs.sq" etc/cudy-release | sed -n 's/^version=//p')
+	(cd "$OUT" && sha256sum -c --quiet SHA256SUMS) || die "$OUT does not match its SHA256SUMS"
+	inside=$(sed -n 's/^version=//p' "$OUT/cudy-release")
 	[ "$inside" = "$ver" ] || die "the image says version '$inside', expected '$ver' (build with VER=$ver)"
 
 	rm -rf "$REL"
@@ -72,18 +71,17 @@ pack() { # [tag]
 	sys=$WORK/sysupgrade tar=cudy-wr3600-sysupgrade-$ver.tar
 	rm -rf "$sys"
 	mkdir -p "$sys"
-	for b in r77 r69 r82; do cp "$OUT/cudy-wr3600-bootfs-$b.itb" "$sys/bootfs-$b.itb"; done
+	cp "$OUT/cudy-wr3600-bootfs-r82.itb" "$sys/bootfs-r82.itb"
 	cp "$OUT/cudy-wr3600-rootfs.sq" "$sys/rootfs.sq"
-	(cd "$sys" && sha256sum bootfs-r77.itb bootfs-r69.itb bootfs-r82.itb rootfs.sq > SHA256SUMS)
+	(cd "$sys" && sha256sum bootfs-r82.itb rootfs.sq > SHA256SUMS)
 	tar -C "$sys" --format=ustar --owner=0 --group=0 --numeric-owner --mode=0644 \
 		--mtime="@$(git -C "$HERE" show -s --format=%ct HEAD)" \
-		-cf "$REL/$tar" bootfs-r77.itb bootfs-r69.itb bootfs-r82.itb rootfs.sq SHA256SUMS
+		-cf "$REL/$tar" bootfs-r82.itb rootfs.sq SHA256SUMS
 	rm -rf "$sys"
 
 	bun "$HERE/tools/mk-manifest.ts" "$REL" --version "$ver" ${tag:+--tag "$tag"} \
 		--source-commit "$(git -C "$HERE" rev-parse HEAD)" \
-		--built "$built" \
-		--min-cudywrd "$MIN_CUDYWRD"
+		--built "$built"
 	if [ -n "${OTA_SIGNING_KEY_FILE:-}" ]; then
 		usign -S -m "$REL/manifest.json" -s "$OTA_SIGNING_KEY_FILE" -x "$REL/manifest.json.sig"
 		usign -V -q -m "$REL/manifest.json" -p "$OTA_PUBKEY" -x "$REL/manifest.json.sig" ||
@@ -100,29 +98,28 @@ pack() { # [tag]
 
 ---
 
-Images for the Cudy WR3600 (board R77), WR3600H (R69) and WR3600E (R82): one
-rootfs for all three and a bootfs per board (\`cudy-wr3600-bootfs-r77.itb\`,
-\`-r69.itb\`, \`-r82.itb\`). \`$tar\` holds all of them in one file; every
-installer takes the bootfs of the board it runs on and refuses another
-board's. The WR3600 and WR3600H images are untested: nobody has run them on
-those boards yet. From stock, install with \`cudy-install.ts --no-commit\`
-from the tagged source. A router that already runs one of our images takes
-the tar through LuCI's "Flash new firmware" or \`sysupgrade\`, as a one-time
-trial boot; v0.1.1 and older cannot read this tar, see INSTALL.md. Do not use
-the port's GitHub updater page or \`cudy-update install\`.
+OpenWrt $(sed -n 's/^OPENWRT_TAG=v//p' "$HERE/build.sh") with Linux $(sed -n 's/^KVER=//p' "$HERE/build.sh") for the Cudy WR3600E (board R82) only:
+\`cudy-wr3600-bootfs-r82.itb\` and \`cudy-wr3600-rootfs.sq\`, both in \`$tar\`.
+The installers refuse every other board; there is no WR3600 (R77) or
+WR3600H (R69) image of this series. From stock, install with
+\`cudy-install.ts --no-commit\` from the tagged source. A router on an
+OpenWrt 25.12 image of ours takes the tar through LuCI's "Flash new
+firmware" or \`sysupgrade\`, as a one-time trial boot. From the 24.10 images
+(v0.1.x) use the two files with \`COMMIT=no update-from-release.sh\`, see
+INSTALL.md.
 
 \`manifest.json\` lists every file with size and sha256 and is signed with
 usign (\`manifest.json.sig\`, key \`keys/ota.pub\`, fingerprint
 $(usign -F -p "$OTA_PUBKEY")).
 
-The kernel and initramfs in the bootfs and the proprietary Broadcom Wi-Fi
-blobs (wl.ko, hnd.ko, wlshared.ko) in the rootfs are the upstream port's
-release files from
-$(sed -n 's#^REL_URL=.*/download/##p' "$HERE/build.sh"), unmodified. The port's Wi-Fi shim and
-helper modules are rebuilt from the port's sources under new names, the
-shim with one fix. Source for the open parts: the upstream repository and
-the source tarball in that release. Source for everything we added: this
-repository at the tag.
+Everything is built from source by OpenWrt's build system, except the
+proprietary Broadcom Wi-Fi blobs (wl.ko, hnd.ko, wlshared.ko): they come
+from the rootfs of the 24.10 port's release
+$(sed -n 's#^WIFI_REL_URL=.*/download/##p' "$HERE/build.sh") and are adapted to this kernel at build time by the
+25.12 port's prepare_vendor_wifi.py (pinned input and ABI checks). Sources:
+OpenWrt $(sed -n 's/^OPENWRT_TAG=//p' "$HERE/build.sh"), the 25.12 port
+($(sed -n 's/^TP_URL=//p' "$HERE/build.sh")), the 24.10 port and its release source
+tarball, and this repository at the tag for everything we added.
 EOF
 	} > "$WORK/release-notes.md"
 	echo "release files in $REL:"

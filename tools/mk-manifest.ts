@@ -5,8 +5,8 @@
  * updater on the router reads (and verifies with usign) before it downloads
  * anything else. scripts/release.sh calls it; see "Releases" in README.md.
  *
- *   bun tools/mk-manifest.ts <release dir> --version 0.1.0 [--tag v0.1.0]
- *       --source-commit <sha> --built <ISO time> --min-cudywrd 0.1.0
+ *   bun tools/mk-manifest.ts <release dir> --version 0.2.0 [--tag v0.2.0]
+ *       --source-commit <sha> --built <ISO time>
  *       [--changelog CHANGELOG.md] [--build-sh build.sh]
  */
 import { createHash } from "node:crypto";
@@ -14,11 +14,9 @@ import { statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 
-export const FORMAT = 2;
+export const FORMAT = 3;
 export const BOOTFS_MAX = 27 * 126976; // the loader does not boot a bigger bootfs
 export const BOARDS = [
-	{ board: "R77", device: "Cudy WR3600", dt_model: "Broadcom BCM96764/R77" },
-	{ board: "R69", device: "Cudy WR3600H", dt_model: "Broadcom BCM96764/R69" },
 	{ board: "R82", device: "Cudy WR3600E", dt_model: "Broadcom BCM96764/R82" },
 ] as const;
 export const bootfsName = (board: string) => `cudy-wr3600-bootfs-${board.toLowerCase()}.itb`;
@@ -56,27 +54,38 @@ export function changelogFor(text: string, tag: string | undefined): string {
 	return sections.get("Unreleased") ?? "";
 }
 
-/** PORT_URL, PORT_COMMIT and the release tag out of build.sh, so the pin lives in one place. */
-export function portBase(buildSh: string) {
+/** The pinned sources out of build.sh, so every pin lives in one place. */
+export function base(buildSh: string) {
+	const vars = new Map<string, string>();
+	for (const m of buildSh.matchAll(/^([A-Z_]+)=(\S+)$/gm)) {
+		vars.set(m[1], m[2].replace(/\$([A-Z_]+)/g, (_, n) => vars.get(n) ?? ""));
+	}
 	const get = (name: string) => {
-		const m = new RegExp(`^${name}=(\\S+)$`, "m").exec(buildSh);
-		if (!m) throw new Error(`build.sh has no ${name}=`);
-		return m[1];
+		const v = vars.get(name);
+		if (!v) throw new Error(`build.sh has no ${name}=`);
+		return v;
 	};
-	const release = /\/releases\/download\/([^/\s]+)$/.exec(get("REL_URL"))?.[1];
-	if (!release) throw new Error("cannot read the release tag from REL_URL in build.sh");
-	return { repo: get("PORT_URL"), commit: get("PORT_COMMIT"), release };
+	const release = (name: string) => {
+		const tag = /\/releases\/download\/([^/\s]+)$/.exec(get(name))?.[1];
+		if (!tag) throw new Error(`cannot read the release tag from ${name} in build.sh`);
+		return tag;
+	};
+	return {
+		openwrt: { version: get("OPENWRT_TAG").replace(/^v/, ""), repo: get("OPENWRT_URL"), commit: get("OPENWRT_COMMIT") },
+		linux: get("KVER"),
+		port25: { repo: get("TP_URL"), commit: get("TP_COMMIT") },
+		port: { repo: get("PORT_URL"), commit: get("PORT_COMMIT"), release: release("REL_URL"), wifi_release: release("WIFI_REL_URL") },
+	};
 }
 
 export type ManifestInput = {
 	dir: string; version: string; tag?: string; sourceCommit: string; built: string;
-	minCudywrd: string; changelog: string; buildSh: string;
+	changelog: string; buildSh: string;
 };
 
 export async function manifest(o: ManifestInput) {
 	if (!SEMVER.test(o.version)) throw new Error(`version "${o.version}" is not x.y.z[-pre]`);
 	if (o.tag && o.tag !== `v${o.version}`) throw new Error(`tag ${o.tag} does not match version ${o.version}`);
-	if (!SEMVER.test(o.minCudywrd)) throw new Error(`min cudywrd "${o.minCudywrd}" is not x.y.z`);
 	if (!/^[0-9a-f]{40}$/.test(o.sourceCommit)) throw new Error("source commit must be a full sha1");
 	const listed = [];
 	for (const f of files(o.version)) {
@@ -101,8 +110,7 @@ export async function manifest(o: ManifestInput) {
 		version: o.version,
 		tag: o.tag ?? null,
 		built: o.built,
-		min_cudywrd: o.minCudywrd,
-		base: portBase(o.buildSh),
+		base: base(o.buildSh),
 		source: { repo: "https://github.com/ellerotta/cudy-wr3600e", commit: o.sourceCommit },
 		bootfs_max: BOOTFS_MAX,
 		files: listed,
@@ -115,19 +123,19 @@ if (import.meta.main) {
 		args: Bun.argv.slice(2), allowPositionals: true,
 		options: {
 			version: { type: "string" }, tag: { type: "string" }, "source-commit": { type: "string" },
-			built: { type: "string" }, "min-cudywrd": { type: "string" },
+			built: { type: "string" },
 			changelog: { type: "string", default: join(import.meta.dir, "..", "CHANGELOG.md") },
 			"build-sh": { type: "string", default: join(import.meta.dir, "..", "build.sh") },
 		},
 	});
-	if (positionals.length !== 1 || !v.version || !v["source-commit"] || !v.built || !v["min-cudywrd"]) {
-		console.error("usage: bun tools/mk-manifest.ts DIR --version X.Y.Z [--tag vX.Y.Z] --source-commit SHA --built TIME --min-cudywrd X.Y.Z");
+	if (positionals.length !== 1 || !v.version || !v["source-commit"] || !v.built) {
+		console.error("usage: bun tools/mk-manifest.ts DIR --version X.Y.Z [--tag vX.Y.Z] --source-commit SHA --built TIME");
 		process.exit(2);
 	}
 	try {
 		const m = await manifest({
 			dir: positionals[0], version: v.version, tag: v.tag || undefined, sourceCommit: v["source-commit"],
-			built: v.built, minCudywrd: v["min-cudywrd"],
+			built: v.built,
 			changelog: await Bun.file(v.changelog!).text(), buildSh: await Bun.file(v["build-sh"]!).text(),
 		});
 		await Bun.write(join(positionals[0], "manifest.json"), JSON.stringify(m, null, 2) + "\n");

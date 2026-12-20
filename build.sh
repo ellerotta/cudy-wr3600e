@@ -13,7 +13,7 @@
 #   ./build.sh images     bootfs, rootfs and checksums into $WORK/out
 #
 # Output: $WORK/out/{cudy-wr3600-bootfs-r82.itb,cudy-wr3600-rootfs.sq,
-# install-on-router.sh,cudy-install.ts,packages.manifest,SHA256SUMS}.
+# install-on-router.sh,cudy-install.ts,packages.manifest,cudy-release,SHA256SUMS}.
 # scripts/release.sh packs them. Every step but "container" runs inside the
 # container; the host needs bash, podman and about 25 GB in $WORK.
 #
@@ -146,10 +146,12 @@ images() {
 	grep -a -m1 -o 'Linux version [^#]*#0 SMP [A-Za-z0-9: ]*' "$K/arch/arm/boot/Image"
 	cp "$bin/openwrt-25.12.6-bcm6764-generic-cudy_wr3600-v1-squashfs-rootfs.squashfs" out/cudy-wr3600-rootfs.sq
 	cp "$bin/openwrt-25.12.6-bcm6764-generic-cudy_wr3600-v1.manifest" out/packages.manifest
-	[ "$(unsquashfs -cat out/cudy-wr3600-rootfs.sq etc/cudy-release | sed -n 's/^version=//p')" = "$VER" ] ||
+	unsquashfs -cat out/cudy-wr3600-rootfs.sq etc/cudy-release > out/cudy-release
+	[ "$(sed -n 's/^version=//p' out/cudy-release)" = "$VER" ] ||
 		die "the rootfs is not version $VER: run ./build.sh prepare world again"
 	install -m 0644 /src/tools/install-on-router.sh /src/tools/cudy-install.ts out/
-	(cd out && sha256sum cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq install-on-router.sh cudy-install.ts packages.manifest > SHA256SUMS && cat SHA256SUMS)
+	(cd out && sha256sum cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq install-on-router.sh cudy-install.ts \
+		packages.manifest cudy-release > SHA256SUMS && cat SHA256SUMS)
 }
 
 if [ "${CUDY_BUILD_CONTAINER:-}" = 1 ]; then
