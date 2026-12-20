@@ -1,0 +1,4 @@
+SUBTARGET:=generic
+BOARDNAME:=Cudy WR3600, WR3600H, WR3600E
+CPU_TYPE:=cortex-a7
+CPU_SUBTYPE:=neon-vfpv4

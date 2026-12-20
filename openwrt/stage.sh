@@ -37,20 +37,17 @@ cp "$DL/linux-$KVER.tar.xz" "$O/dl/"
 for p in "$S"/patches/*.patch; do
 	git -C "$TP" apply "$p" || die "$(basename "$p") does not apply to the 25.12 port"
 done
-mkdir -p "$TP/.work/wifi-reference"
-for m in wlshared hnd wl; do
-	unsquashfs -cat "$DL/wifi-reference-rootfs.sq" "lib/modules/blobs/$m.ko" > "$TP/.work/wifi-reference/$m.ko"
-done
-(cd "$TP/.work/wifi-reference" && sha256sum -c --quiet) <<'EOF'
-695dd825aa0ed22fa61430f75177e08bb737466e2da159dba702de0a7b971523  wlshared.ko
-7e657377bf7bc9acbd509611dbf74b78dcb235169fc9d0bbb5484fdacb3288d6  hnd.ko
-2f00b3a52787325d3c4148469871516e1f93b9fef74110d431257d1e2ff8f7b5  wl.ko
-EOF
-OWRT_WORK=$O RAM_PROFILE=wifi RAM_STORAGE=read-only-ubi RAM_KERNEL_SERIES=6.12 RAM_WIFI_DRIVER=1 CUDY_INSTALLED=1 \
-	bash "$TP/tools/stage_openwrt_target.sh" > "$L/stage-owrt25.log" 2>&1 || { tail -n 20 "$L/stage-owrt25.log"; die "the 25.12 port's staging failed"; }
-rm -r "$T/config-6.6" "$T/patches-6.6" "$P/luci-app-zapret-manager"
-rm "$T/base-files/etc/init.d/cudy-ssh-handoff" "$T/base-files/etc/uci-defaults/05-cudy-doh" "$T/base-files/etc/uci-defaults/zz-cudy-storage-ro"
-
+K=$TP/kernel/independent
+TO=$K/openwrt
+mkdir -p "$T/files/arch/arm/mach-bcm" "$T/files/arch/arm/boot/dts/broadcom" "$T/files/drivers/thermal/broadcom"
+cp -R "$S/kernel/bcm6764/." "$T/"
+cp "$K/0001-cudy-wr3600-board.patch" "$T/patches-6.12/100-cudy-wr3600-board.patch"
+cp "$K/0004-bcm6764-outer-shareable.patch" "$T/patches-6.12/105-bcm6764-outer-shareable.patch"
+cp "$TO"/wifi-patches-6.12/*.patch "$TO/target/patches-6.12/115-bcm6764-storage-readonly.patch" \
+	"$TO/target/patches-6.6/117-bcm6764-thermal.patch" "$TO/wifi-patches/120-host-libcrypto-static.patch" "$T/patches-6.12/"
+cp "$TO/target/files/drivers/thermal/broadcom/bcm6764_thermal.c" "$T/files/drivers/thermal/broadcom/"
+cp "$TP/kernel/port/66-patched/arch/arm/mach-bcm/bcm96764.c" "$T/files/arch/arm/mach-bcm/"
+patch -s --batch --no-backup-if-mismatch -d "$T/files" -p1 < "$K/0003-bcm6764-ccb-before-smp.patch"
 cp /src/dts/fdt_96764SV1-612-R82.dts "$T/files/arch/arm/boot/dts/broadcom/bcm96764-cudy.dts"
 cat "$S/kernel/config-$KVER" >> "$T/config-6.12"
 case $HZ in
@@ -65,9 +62,66 @@ if [ -n "${APK_KEY:-}" ]; then
 	install -m 0600 "$APK_KEY" "$O/private-key.pem"
 	openssl ec -in "$O/private-key.pem" -pubout -out "$O/public-key.pem" 2>/dev/null || die "APK_SIGNING_KEY_FILE is not an EC private key"
 fi
-cp "$S/kernel/bcm6764/patches-6.12/"*.patch "$T/patches-6.12/"
 cp -R "$S/files/." "$T/base-files/"
 printf '%s\n' r82-cudy66-data > "$T/base-files/etc/cudy-storage-mode"
+sed 's/^\tplatform_do_upgrade "\$IMAGE"$/\tplatform_do_upgrade "$IMAGE" || {\n\t\tv "Upgrade failed. Rebooting."\n\t\tsync\n\t\treboot -f\n\t\texit 1\n\t}/' \
+	"$O/package/base-files/files/lib/upgrade/do_stage2" > "$T/base-files/lib/upgrade/do_stage2"
+chmod 0755 "$T/base-files/lib/upgrade/do_stage2"
+grep -q 'Upgrade failed. Rebooting.' "$T/base-files/lib/upgrade/do_stage2" || die "do_stage2: platform_do_upgrade call not found"
+mkdir -p "$T/base-files/usr/share/cudy"
+for s in 1 2; do
+	r=$(mktemp)
+	printf 'COMMITTED=%s\0VALID=1,2\0SEQ=1,2\0\0' "$s" > "$r"
+	truncate -s 252 "$r"
+	{ printf '\000\001\000\000\000\001\000\000'; gzip -c < "$r" | tail -c 8 | head -c 4; cat "$r"; } > "$T/base-files/usr/share/cudy/meta-committed$s.bin"
+	truncate -s 1280 "$T/base-files/usr/share/cudy/meta-committed$s.bin"
+	rm "$r"
+done
+(cd "$T/base-files/usr/share/cudy" && sha256sum -c --quiet) <<'EOF'
+facfd60ab2462a07ee251a7f6b329a2a7bfb22d784e66909b3ff220d03e3168a  meta-committed1.bin
+39fa3f193552e3c789a9cb08a178b9a66300cf9e7728daecad07b51f9fb64ff3  meta-committed2.bin
+EOF
+
+F=$O/package/system/fstools
+sed -i 's/^PKG_RELEASE:=1$/PKG_RELEASE:=2/' "$F/Makefile"
+grep -qx 'PKG_RELEASE:=2' "$F/Makefile" || die "fstools: PKG_RELEASE:=1 not found"
+mkdir -p "$F/patches"
+cp "$S"/fstools/*.patch "$F/patches/"
+
+mkdir -p "$P"
+for d in cudy-ethernet cudy-radio-bus cudy-native-cfg80211 cudy-signed-regdb cudy-wifi-compat cudy-wifi-vendor \
+	cudy-wifi-boot cudy-wifi-tools cudy-wifi-settings; do
+	cp -R "$TO/package/$d" "$P/"
+done
+printf "\toption channel_5g '44'\n" >> "$P/cudy-wifi-boot/files/cudy_wifi_boot"
+R=$P/cudy-radio-bus/src
+mkdir -p "$R/enet66" "$R/vpcie66"
+cp "$TP/port66/enet66/enet6764.h" "$R/enet66/"
+cp "$TP"/port66/vpcie66/{vpcie66.c,vpcie66.h} "$TP"/port66/shim66/{h30_irqgate.c,h30_ubus_all.c} "$R/vpcie66/"
+W=$P/cudy-wifi-compat/src
+mkdir -p "$W/bsp-6.6" "$W/port66/enet66" "$W/probes"
+cp -R "$TP/bsp-6.6/compat" "$W/bsp-6.6/"
+cp -R "$TP/port66/vpcie66" "$TP/port66/shim66" "$W/port66/"
+printf 'obj-m += h30_rx_snapshot.o h30_bpm_live.o\nccflags-y += -I$(src)/../../bsp-6.6/compat\n' > "$W/port66/shim66/Kbuild"
+cp "$TP/port66/enet66/enet6764.h" "$W/port66/enet66/"
+cp "$K/probes/wifi_layout.c" "$W/probes/"
+printf 'obj-m += wifi_layout.o\n' > "$W/probes/Makefile"
+printf '#define CUDY_RUNTIME_NVRAM 1\n' > "$W/bsp-6.6/compat/shim_nvram_seed.h"
+printf '# Identity is provisioned on the target router.\n' > "$P/cudy-wifi-compat/files/cudy-wifi-board"
+mkdir -p "$P/cudy-wifi-tools/src"
+cp "$TP/tools/wl66ctl.c" "$P/cudy-wifi-tools/src/"
+V=$P/cudy-wifi-vendor/src
+mkdir -p "$V/reference"
+cp "$TP"/tools/{prepare_vendor_wifi.py,check_vendor_wifi.py,modvermagic.py,module_header_fix.py} "$V/"
+for m in wlshared hnd wl; do
+	unsquashfs -cat "$DL/wifi-reference-rootfs.sq" "lib/modules/blobs/$m.ko" > "$V/reference/$m.ko"
+done
+(cd "$V/reference" && sha256sum -c --quiet) <<'EOF'
+695dd825aa0ed22fa61430f75177e08bb737466e2da159dba702de0a7b971523  wlshared.ko
+7e657377bf7bc9acbd509611dbf74b78dcb235169fc9d0bbb5484fdacb3288d6  hnd.ko
+2f00b3a52787325d3c4148469871516e1f93b9fef74110d431257d1e2ff8f7b5  wl.ko
+EOF
+rm -f "$O"/tmp/.targetinfo "$O"/tmp/.config-target.in "$O"/tmp/.packageinfo "$O"/tmp/.config-package.in
 cat > "$T/base-files/etc/cudy-release" <<EOF
 version=$VER
 openwrt=25.12.6
@@ -121,12 +175,11 @@ for feed in packages luci; do
 done
 ./scripts/feeds install -p packages sing-box curl jq >> "$L/feeds.log" 2>&1
 ./scripts/feeds install -p luci luci luci-ssl >> "$L/feeds.log" 2>&1
-sed -e 's/^CONFIG_VERSION_NUMBER=.*/CONFIG_VERSION_NUMBER="25.12.6"/' \
-	-e "s/^CONFIG_VERSION_CODE=.*/CONFIG_VERSION_CODE=\"wr3600e-$VER\"/" \
-	-e 's/^CONFIG_VERSION_PRODUCT=.*/CONFIG_VERSION_PRODUCT="WR3600E V1"/' \
-	-e '/^CONFIG_TARGET_ROOTFS_INITRAMFS=y$/d; /^# CONFIG_TARGET_ROOTFS_SQUASHFS is not set$/d' \
-	-e '/^CONFIG_TARGET_PREINIT_/d' "$TP/kernel/independent/openwrt/ram.config" > .config
-sel=(CONFIG_TARGET_ROOTFS_SQUASHFS=y '# CONFIG_TARGET_ROOTFS_INITRAMFS is not set'
+sel=(CONFIG_TARGET_bcm6764=y CONFIG_TARGET_bcm6764_generic=y CONFIG_TARGET_bcm6764_generic_DEVICE_cudy_wr3600-v1=y
+	CONFIG_IMAGEOPT=y CONFIG_VERSIONOPT=y CONFIG_VERSION_NUMBER='"25.12.6"' CONFIG_VERSION_CODE="\"wr3600e-$VER\""
+	CONFIG_VERSION_PRODUCT='"WR3600E V1"'
+	CONFIG_TARGET_ROOTFS_SQUASHFS=y '# CONFIG_TARGET_ROOTFS_INITRAMFS is not set'
+	CONFIG_PACKAGE_uhttpd=y CONFIG_PACKAGE_uhttpd-mod-ubus=y CONFIG_PACKAGE_rpcd-mod-file=y CONFIG_PACKAGE_ca-bundle=y
 	CONFIG_KERNEL_BUILD_USER='"cudy"' CONFIG_KERNEL_BUILD_DOMAIN='"wr3600e-build"'
 	CONFIG_USE_APK=y CONFIG_PACKAGE_ubi-utils=y CONFIG_PACKAGE_ethtool=y CONFIG_PACKAGE_curl=y
 	CONFIG_PACKAGE_kmod-cudy-ethernet=y CONFIG_PACKAGE_kmod-cudy-eth=y CONFIG_PACKAGE_kmod-cudy-e-wan=y CONFIG_PACKAGE_kmod-cudy-h-wan=y CONFIG_PACKAGE_kmod-cudy-bootstate=y
@@ -138,7 +191,7 @@ sel=(CONFIG_TARGET_ROOTFS_SQUASHFS=y '# CONFIG_TARGET_ROOTFS_INITRAMFS is not se
 	CONFIG_PACKAGE_kmod-cudy-native-cfg80211=y CONFIG_PACKAGE_kmod-cudy-wifi-compat=y
 	CONFIG_PACKAGE_kmod-cudy-wifi-vendor=y CONFIG_PACKAGE_iw=y CONFIG_PACKAGE_cudy-wifi-boot=y
 	CONFIG_PACKAGE_wpad-basic-mbedtls=y CONFIG_PACKAGE_wifi-scripts=y CONFIG_PACKAGE_cudy-wifi-settings=y)
-printf '%s\n' "${sel[@]}" >> .config
+printf '%s\n' "${sel[@]}" > .config
 make defconfig > "$L/defconfig.log" 2>&1
 for o in "${sel[@]}"; do
 	case $o in '#'*) continue ;; esac

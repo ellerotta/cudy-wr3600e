@@ -47,7 +47,8 @@ jobs:
           shellcheck -S warning build.sh scripts/*.sh openwrt/stage.sh
           shellcheck -S warning -s sh -e SC3043 tools/install-on-router.sh openwrt/files/usr/bin/update-from-release.sh \
             openwrt/files/usr/sbin/cudy-trial-keep openwrt/files/lib/upgrade/platform.sh openwrt/files/lib/preinit/* \
-            openwrt/files/etc/init.d/cudy-platform openwrt/files/etc/uci-defaults/* \
+            openwrt/files/etc/init.d/cudy-platform openwrt/files/etc/uci-defaults/* openwrt/files/etc/board.d/* \
+            openwrt/files/etc/hotplug.d/iface/* \
             openwrt/package/cudy-eth/files/* openwrt/package/cudy-e-wan/files/* openwrt/package/cudy-h-wan/files/*
 
   build:

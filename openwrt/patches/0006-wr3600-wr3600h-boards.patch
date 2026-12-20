@@ -109,15 +109,3 @@ index 4d40311..9ac0cca 100644
  	f = fopen("/tmp/.cudy-overlay-dev", "r");
  	if (!f) return false;
  	ok = fgets(dev, sizeof(dev), f) != NULL; fclose(f);
-diff --git a/kernel/independent/openwrt/target/base-files/etc/board.d/02_network b/kernel/independent/openwrt/target/base-files/etc/board.d/02_network
-index 3f6ad7d..6bfe464 100644
---- a/kernel/independent/openwrt/target/base-files/etc/board.d/02_network
-+++ b/kernel/independent/openwrt/target/base-files/etc/board.d/02_network
-@@ -4,6 +4,7 @@
- board_config_update
- case "$(board_name)" in
- cudy,wr3600-v1|\
-+cudy,wr3600h-v1|\
- cudy,wr3600e-v1)
- 	ucidef_set_interfaces_lan_wan 'eth1' 'eth0'
- 	;;

@@ -1,38 +1,3 @@
-diff --git a/kernel/independent/openwrt/installed-25-image.mk b/kernel/independent/openwrt/installed-25-image.mk
-index 587dfdd..0f29313 100644
---- a/kernel/independent/openwrt/installed-25-image.mk
-+++ b/kernel/independent/openwrt/installed-25-image.mk
-@@ -9,7 +9,7 @@ endif
- define Build/cudy-installed-fit
- 	$(TOPDIR)/scripts/mkits.sh -A arm -C lzma -H sha256 \
- 		-a 0x00108000 -e 0x00108000 -v $(LINUX_VERSION) \
--		-D 'Cudy WR3600 V1/R77 installed OpenWrt' -c conf_lx_96764SV1 \
-+		-D 'Cudy WR3600E V1/R82 OpenWrt' -c conf_lx_96764SV1 \
- 		-k $@ -d $(DTS_DIR)/broadcom/bcm96764-cudy.dtb -o $@.its
- 	PATH=$(LINUX_DIR)/scripts/dtc:$(PATH) mkimage -f $@.its $@.new
- 	mv $@.new $@
-@@ -17,17 +17,17 @@ endef
- 
- define Device/cudy_wr3600-v1
-   DEVICE_VENDOR := Cudy
--  DEVICE_MODEL := WR3600
--  DEVICE_VARIANT := V1/R77
-+  DEVICE_MODEL := WR3600E
-+  DEVICE_VARIANT := V1/R82
-   DEVICE_DTS := broadcom/bcm96764-cudy
--  SUPPORTED_DEVICES := cudy,wr3600-v1
-+  SUPPORTED_DEVICES := cudy,wr3600e-v1
-   KERNEL_NAME := Image
-   KERNEL := kernel-bin | lzma | cudy-installed-fit
-   KERNEL_INSTALL := 1
-   KERNEL_SUFFIX := -kernel.itb
-   IMAGES := rootfs.squashfs
-   IMAGE/rootfs.squashfs := append-rootfs
--  DEVICE_PACKAGES := kmod-cudy-ethernet
-+  DEVICE_PACKAGES := kmod-cudy-ethernet kmod-cudy-eth kmod-cudy-e-wan ip-tiny
- endef
- TARGET_DEVICES += cudy_wr3600-v1
- 
 diff --git a/kernel/independent/openwrt/package/cudy-ethernet/Makefile b/kernel/independent/openwrt/package/cudy-ethernet/Makefile
 index 852e44f..e80bdac 100644
 --- a/kernel/independent/openwrt/package/cudy-ethernet/Makefile
@@ -59,17 +24,3 @@ index 852e44f..e80bdac 100644
  		'leds-bca-cled' \
  		> $(1)/etc/modules.d/15-cudy-ethernet
  	$(LN) ../modules.d/15-cudy-ethernet $(1)/etc/modules-boot.d/15-cudy-ethernet
-diff --git a/kernel/independent/openwrt/target/base-files/etc/board.d/02_network b/kernel/independent/openwrt/target/base-files/etc/board.d/02_network
-index 2a8724a..3f6ad7d 100644
---- a/kernel/independent/openwrt/target/base-files/etc/board.d/02_network
-+++ b/kernel/independent/openwrt/target/base-files/etc/board.d/02_network
-@@ -3,7 +3,8 @@
- 
- board_config_update
- case "$(board_name)" in
--cudy,wr3600-v1)
-+cudy,wr3600-v1|\
-+cudy,wr3600e-v1)
- 	ucidef_set_interfaces_lan_wan 'eth1' 'eth0'
- 	;;
- esac
