@@ -81,7 +81,7 @@ in_container() {
 		[ -f "$APK_SIGNING_KEY_FILE" ] || die "APK_SIGNING_KEY_FILE $APK_SIGNING_KEY_FILE does not exist"
 		key=(-v "$(realpath "$APK_SIGNING_KEY_FILE"):/run/apk-signing-key.pem:ro,Z" -e APK_KEY=/run/apk-signing-key.pem)
 	fi
-	podman_ run --rm --userns=keep-id --hostname wr3600e-build \
+	podman_ run --rm --userns=keep-id --user "$(id -u):$(id -g)" --hostname wr3600e-build \
 		-v "$HERE:/src:ro,Z" -v "$WORK:/work:Z" -w /work "${key[@]}" \
 		-e HOME=/work/home -e JOBS="$JOBS" -e VER="$VER" -e HZ="${HZ:-1000}" -e CUDY_BUILD_CONTAINER=1 \
 		"$IMAGE" bash /src/build.sh "$@"
