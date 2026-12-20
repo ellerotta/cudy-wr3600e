@@ -6,40 +6,59 @@ fails the build on purpose.
 
 ## Unreleased
 
-- One image for the whole family: the WR3600 (R77) and the WR3600H (R69)
-  next to the WR3600E (R82). One rootfs, and a bootfs per board:
-  `cudy-wr3600-bootfs-r77.itb` (the port's release bootfs), `-r69.itb` (the
-  port's WR3600H device tree, its model now `BCM96764/R69`) and `-r82.itb`.
-  The WR3600 and WR3600H images are untested.
-- `cudy-wr3600-sysupgrade-X.Y.Z.tar` holds all three bootfs and the rootfs.
-  `cudy-install.ts`, `install-on-router.sh`, `update-from-release.sh` and
-  sysupgrade take the bootfs of the board they run on, and refuse an
-  unknown board, a tar without a bootfs for it, and a bootfs whose device
-  tree names another board (on every board now, not only the WR3600E). The
-  board is the device tree model; an R77 tree with `port_sgmii1` enabled
-  is the WR3600H. Two files (bootfs, rootfs) still work. v0.1.1 cannot read
-  the new tar: update it once with the two files, see INSTALL.md.
-- The new Ethernet driver is on by default on every board, with the port
-  layout `enet6764` was loaded with (WAN on switch port 0 on the WR3600,
-  6 on the WR3600H). Neither it nor the WR3600E WAN module is force-loaded
-  any more when a plain insmod refuses it.
-- The port's Wi-Fi helper, PCIe, reboot and WR3600H PHY modules are rebuilt
-  from the port's sources, like the Wi-Fi shim already was.
-- Readable names for our parts and the port's: `sysport66` is `cudy-eth`,
-  `bootstate66` `cudy-bootstate`, `r82wan` `cudy-e-wan`, `bcm_shim`
-  `cudy-wifi-shim`, `h30_*` `cudy-wifi-bpm/-ubus/-irqgate`, `vpcie66`
-  `cudy-vpcie`, `reboot6764` `cudy-reboot`, `cascade6764` `cudy-h-wan`; the
-  `wifi66` init script and uci config are `cudy-wifi` / `cudy_wifi`,
-  `netspread` is `cudy-netspread`, `wl66ctl`/`wl66-chan`/`wl66-apsta` are
-  `cudy-wifi-ctl/-chan/-apsta`. The full list, and what keeps its name and
-  why, is under "Names" in the README. The first boot copies
-  `/etc/config/wifi66` to `/etc/config/cudy_wifi` (`sysport66` becomes
-  `cudy_eth`). The Ethernet off switch is now
-  `uci set cudy_wifi.settings.cudy_eth=0; uci commit cudy_wifi; reboot`.
-- `cudy-wifi` and `cudy-netspread` leave the board to cudywrd when cudywrd
-  0.2.0 or newer is installed and enabled; releases now ask for cudywrd
-  0.2.0 (`min_cudywrd`), and `manifest.json` is format 2, one bootfs per
-  board.
+OpenWrt 25.12.6 with Linux 6.12.123, for the WR3600E (R82) only. Built from
+source in a podman container on top of the 25.12 port
+(gfreenan755/cudy-wr3600-openwrt25) instead of repacking the 24.10 port's
+release.
+
+- Linux 6.12.123 (OpenWrt 25.12.6 ships 6.12.112): 42 of OpenWrt's 6.12
+  patches dropped (already upstream, or conflicting and not built here),
+  two refitted, and `struct pci_dev` kept at the 6.12.112 layout the Wi-Fi
+  blobs read. The list is in README "Linux 6.12.123". 1000 Hz and
+  high-resolution timers; the kernel takes its root from U-Boot.
+- Our R82 device tree on 6.12 (five changes, README "The device tree"); the
+  model stays `Broadcom BCM96764/R82`, so v0.1.1's updater accepts the
+  bootfs.
+- Wired: the 24.10 port's Ethernet drivers with the R82 arguments,
+  `cudy-eth` (our Ethernet DMA driver, with the opt-in `tx_csb` and
+  `irq_cpu` parameters) and `cudy-e-wan` (WAN on switch port 3) as OpenWrt
+  kernel packages, loaded by the same preinit hooks.
+- Wi-Fi: the 25.12 port's stack (shim, `cudy-wifi-boot`, LuCI page) with the
+  R82's identity of the 24.10 image: base MAC from `eth1`, radios +2/+3, the
+  factory NVRAM the 24.10 shim embedded. The Broadcom blobs come from the
+  24.10 port's v2026-09-17 release and are adapted at build time. No
+  cudywrd, no `cudy-wifi`, `cudy-netspread` or dnsmasq shim: those belong to
+  the 24.10 images.
+- `apk` instead of `opkg`, LuCI over HTTPS, firewall4, PPPoE, sing-box with
+  tun/tproxy, ubi-utils (`ubiupdatevol`, `ubirsvol` replace the port's
+  `ubiwrite`, `ubimkvol`).
+- Settings live in `cudy66_data:/owrt25/` next to the 24.10 settings, which
+  stay untouched. The first boot copies the root password and SSH keys and
+  migrates WAN, LAN address, DHCP and static leases, firewall zones and the
+  first access point per band from the 24.10 layer
+  (`/overlay/owrt25/migrate.log`). Every boot leaves a boot log in
+  `/overlay/owrt25/boot.log`, readable from 24.10.
+- Trial boots: a trial resets itself into the committed slot 900 s after
+  boot unless it is kept with `cudy-trial-keep --yes`, which now also
+  clears that deadline. `touch /etc/cudy-keep` runs a trial without the
+  deadline (and without committing it). Non-trial boots have no deadline.
+  The hand-built trial image used `/etc/cudy-k612-keep` for this; it is
+  ignored now and can be deleted.
+- Installers: `cudy-install.ts`, `install-on-router.sh`,
+  `update-from-release.sh` and sysupgrade accept only the R82 (model
+  `Broadcom BCM96764/R82`); the release tar holds `bootfs-r82.itb`,
+  `rootfs.sq` and `SHA256SUMS`. They still read our 24.10 tars, to go back.
+  There is no WR3600 (R77) or WR3600H (R69) image of this series; the
+  multi-board 24.10 work stays unreleased.
+- `manifest.json` is format 3: one board, the pinned OpenWrt, Linux and port
+  sources in `base`, no `min_cudywrd`.
+- Reproducible build: the kernel version string is pinned to
+  `cudy@wr3600e-build`.
+
+Update from v0.1.1: it cannot read the new tar, so give its
+`update-from-release.sh` the two files, as a trial:
+`COMMIT=no sh /usr/bin/update-from-release.sh /tmp/cudy-wr3600-bootfs-r82.itb /tmp/cudy-wr3600-rootfs.sq`,
+then `cudy-trial-keep --yes` on 25.12 to keep it (INSTALL.md).
 
 ## v0.1.1
 
