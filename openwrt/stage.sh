@@ -18,6 +18,7 @@ git -C "$TP" clean -q -fdx
 git -C "$PT" reset -q --hard "$PORT_COMMIT"
 git -C "$PT" clean -q -fdx
 
+touch -d "@$(git -C "$O" log -1 --format=%ct)" "$O/scripts/get_source_date_epoch.sh"
 G=$O/target/linux/generic
 sed -i -e "s/^LINUX_VERSION-6\.12 = .*/LINUX_VERSION-6.12 = .${KVER##*.}/" \
 	-e "s/^LINUX_KERNEL_HASH-6\.12\.[0-9]* = .*/LINUX_KERNEL_HASH-$KVER = $KSHA/" "$G/kernel-6.12"
