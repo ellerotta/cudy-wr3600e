@@ -1,0 +1,123 @@
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
+index 69653c5..468b177 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
++++ b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
+@@ -226,7 +226,7 @@ if [ "${kernel%.*}" = 6.12 ]; then
+ 		test "$(cat /sys/class/ubi/ubi0_16/name)" = owrt_data
+ 		;;
+ 	r82-cudy66-data)
+-		grep -qx 'cudy,wr3600e-v1' /tmp/sysinfo/board_name
++		grep -Eqx 'cudy,wr3600[he]?-v1' /tmp/sysinfo/board_name
+ 		;;
+ 	*) exit 1 ;;
+ 	esac
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage b/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
+index eb9ccb3..d73e8ad 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
++++ b/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
+@@ -31,6 +31,44 @@ mac_add() {
+ 	printf '%s:%02x\n' "${1%:*}" $(( (0x${1##*:} + $2) & 255 ))
+ }
+ 
++mac_ok() {
++	printf '%s\n' "$1" | grep -Eq '^([0-9a-f][02468ace]):([0-9a-f]{2}:){4}[0-9a-f]{2}$' &&
++		[ "$1" != 00:00:00:00:00:00 ]
++}
++
++factory_identity() {
++	local volume='' v bytes device=/tmp/cudy-device mac calibration_hash
++	for v in /sys/class/ubi/ubi0_*; do
++		[ "$(cat "$v/name" 2>/dev/null)" = cudy_device ] && volume=$v && break
++	done
++	[ -n "$volume" ] &&
++		[ "$(cat "$volume/type")" = static ] &&
++		[ "$(cat "$volume/corrupted")" = 0 ] &&
++		[ "$(cat "$volume/upd_marker")" = 0 ] || return 1
++	bytes=$(cat "$volume/data_bytes")
++	[ "$bytes" -gt 1119 ] && [ "$bytes" -lt 65655 ] || return 1
++	(umask 077; mkdir -p "$device") && chmod 0700 "$device" || return 1
++	head -c "$bytes" "/dev/${volume##*/}" > "$device/bundle"
++	[ "$(wc -c < "$device/bundle")" = "$bytes" ] || return 1
++	head -c 119 "$device/bundle" > "$device/identity"
++	tail -c +120 "$device/bundle" > "$device/board.nvm"
++	{
++		IFS= read -r ET0_MAC
++		IFS= read -r WL0_MAC
++		IFS= read -r WL1_MAC
++		IFS= read -r calibration_hash
++	} < "$device/identity"
++	for mac in "$ET0_MAC" "$WL0_MAC" "$WL1_MAC"; do
++		mac_ok "$mac" || return 1
++	done
++	[ "$ET0_MAC" = "$(cat /sys/class/net/eth1/address)" ] &&
++		[ "$WL0_MAC" != "$WL1_MAC" ] && [ "$ET0_MAC" != "$WL0_MAC" ] && [ "$ET0_MAC" != "$WL1_MAC" ] &&
++		[ "${#calibration_hash}" = 64 ] &&
++		[ "$(sha256sum "$device/board.nvm" | cut -d ' ' -f1)" = "$calibration_hash" ] || return 1
++	mkdir -p /lib/firmware/cudy
++	cp "$device/board.nvm" /lib/firmware/cudy/board.nvm
++}
++
+ check_cpu_attributes() {
+ 	[ ! -d /sys/module/h30_rx_snapshot ] || { echo 'RX diagnostic already loaded; save logs'; exit 1; }
+ 	load h30_rx_snapshot cpu_only=1
+@@ -69,16 +107,23 @@ selftest)
+ 	[ ! -d /sys/module/bcm_shim ] || { echo 'Shim already loaded; self-tests require a fresh RAM boot'; exit 1; }
+ 	check_cpu_attributes
+ 	if grep -qx r82-cudy66-data /etc/cudy-storage-mode 2>/dev/null; then
+-		grep -qx 'cudy,wr3600e-v1' /tmp/sysinfo/board_name || exit 1
+-		ET0_MAC=$(cat /sys/class/net/eth1/address)
+-		WL0_MAC=$(mac_add "$ET0_MAC" 2)
+-		WL1_MAC=$(mac_add "$ET0_MAC" 3)
+-		for mac in "$ET0_MAC" "$WL0_MAC" "$WL1_MAC"; do
+-			printf '%s\n' "$mac" | grep -Eq '^([0-9a-f][02468ace]):([0-9a-f]{2}:){4}[0-9a-f]{2}$' &&
+-				[ "$mac" != 00:00:00:00:00:00 ] || exit 1
+-		done
+-		mkdir -p /lib/firmware/cudy
+-		cp /usr/share/cudy-wifi/r82-board.nvm /lib/firmware/cudy/board.nvm
++		board=$(cat /tmp/sysinfo/board_name)
++		case "$board" in
++		cudy,wr3600-v1 | cudy,wr3600h-v1 | cudy,wr3600e-v1) ;;
++		*) exit 1 ;;
++		esac
++		if [ "$board" = cudy,wr3600-v1 ] && factory_identity; then
++			echo 'Wi-Fi identity: factory calibration volume cudy_device'
++		else
++			ET0_MAC=$(cat /sys/class/net/eth1/address)
++			WL0_MAC=$(mac_add "$ET0_MAC" 2)
++			WL1_MAC=$(mac_add "$ET0_MAC" 3)
++			for mac in "$ET0_MAC" "$WL0_MAC" "$WL1_MAC"; do
++				mac_ok "$mac" || exit 1
++			done
++			mkdir -p /lib/firmware/cudy
++			cp /usr/share/cudy-wifi/r82-board.nvm /lib/firmware/cudy/board.nvm
++		fi
+ 	elif [ -f /etc/cudy-public-release ] || [ "${kernel%.*}" = 6.12 ]; then
+ 		umask 077
+ 		device=/tmp/cudy-device
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+index 4d40311..9ac0cca 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
++++ b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+@@ -354,7 +354,9 @@ static bool r82_persistent(void)
+ 	bool own = false, upper = false, ok;
+ 	FILE *f;
+ 	if (!file_is("/etc/cudy-storage-mode", "r82-cudy66-data") ||
+-	    !file_is("/tmp/sysinfo/board_name", "cudy,wr3600e-v1")) return false;
++	    !(file_is("/tmp/sysinfo/board_name", "cudy,wr3600-v1") ||
++	      file_is("/tmp/sysinfo/board_name", "cudy,wr3600h-v1") ||
++	      file_is("/tmp/sysinfo/board_name", "cudy,wr3600e-v1"))) return false;
+ 	f = fopen("/tmp/.cudy-overlay-dev", "r");
+ 	if (!f) return false;
+ 	ok = fgets(dev, sizeof(dev), f) != NULL; fclose(f);
+diff --git a/kernel/independent/openwrt/target/base-files/etc/board.d/02_network b/kernel/independent/openwrt/target/base-files/etc/board.d/02_network
+index 3f6ad7d..6bfe464 100644
+--- a/kernel/independent/openwrt/target/base-files/etc/board.d/02_network
++++ b/kernel/independent/openwrt/target/base-files/etc/board.d/02_network
+@@ -4,6 +4,7 @@
+ board_config_update
+ case "$(board_name)" in
+ cudy,wr3600-v1|\
++cudy,wr3600h-v1|\
+ cudy,wr3600e-v1)
+ 	ucidef_set_interfaces_lan_wan 'eth1' 'eth0'
+ 	;;
