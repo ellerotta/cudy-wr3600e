@@ -1,19 +1,5 @@
 #!/usr/bin/env bun
 // SPDX-License-Identifier: GPL-2.0-only
-/*
- * fit.ts - the bootfs FIT of the WR3600E image, built from the port's
- * release FIT as a template so that everything U-Boot looks at (the ident
- * strings, the dangling default configuration, load and entry addresses,
- * node names) stays exactly as the release has it.
- *
- *   its <release.its> <Image.lzma> <fdt.dtb> <out.its>
- *       Put our kernel and device tree (as /incbin/) and their sha256 into
- *       the decompiled release FIT (dtc -I dtb -O dts).
- *
- *   verify <release.itb> <new.itb> <Image.lzma> <fdt.dtb>
- *       Check that the new FIT carries exactly these two images with correct
- *       hashes, and that nothing else differs from the release.
- */
 import { createHash } from "node:crypto";
 
 export class Fatal extends Error {}
@@ -21,7 +7,7 @@ const fail = (msg: string): never => {
 	throw new Fatal(msg);
 };
 const read = async (p: string) => new Uint8Array(await Bun.file(p).arrayBuffer());
-const sha = (x: Uint8Array) => createHash("sha256").update(x).digest();
+const sha = (x: Uint8Array) => new Uint8Array(createHash("sha256").update(x).digest());
 const cstr = (d: Uint8Array, p: number) => {
 	let e = p;
 	while (e < d.length && d[e] !== 0) e++;
@@ -55,48 +41,127 @@ export function props(d: Uint8Array): Map<string, Uint8Array> {
 	}
 }
 
-export function setImage(its: string, node: string, file: string, blob: Uint8Array): string {
-	const re = new RegExp(`(\\t\\t${node} \\{[^]*?data = )(?:\\[[0-9a-f ]*\\]|<[0-9a-fx ]*>);([^]*?hash-1 \\{[^]*?value = )<[0-9a-fx ]+>;`);
-	const m = re.exec(its) ?? fail(`image node ${node} not found`);
-	const digest = sha(blob);
-	const cells = Array.from({ length: 8 }, (_, i) => "0x" + digest.readUInt32BE(i * 4).toString(16).padStart(8, "0")).join(" ");
-	return its.slice(0, m.index) + m[1] + `/incbin/("${file}");` + m[2] + `<${cells}>;` + its.slice(m.index + m[0].length);
-}
+export type Value = { s: string } | { u: number } | { b: Uint8Array; file?: string };
+export type Node = [string, Value | Node][];
 
-export function verifyFit(a: Map<string, Uint8Array>, b: Map<string, Uint8Array>, k: Uint8Array, dtb: Uint8Array) {
-	const eq = (x?: Uint8Array, y?: Uint8Array) => !!x && !!y && Buffer.from(x).equals(Buffer.from(y));
-	if (!eq(b.get("/images/kernel:data"), k)) fail("kernel image is not ours");
-	if (!eq(b.get("/images/kernel/hash-1:value"), sha(k))) fail("kernel hash is wrong");
-	if (!eq(b.get("/images/fdt_96764SV1:data"), dtb)) fail("fdt image is not ours");
-	if (!eq(b.get("/images/fdt_96764SV1/hash-1:value"), sha(dtb))) fail("fdt hash is wrong");
-	const expected = [
-		"/images/fdt_96764SV1/hash-1:value", "/images/fdt_96764SV1:data",
-		"/images/kernel/hash-1:value", "/images/kernel:data",
+export const LOAD = 0x108000;
+const IDENT = [
+	"@(#) $imageversion: 5044p3GW_WL23D2D1GA_WLMLO1651633(BSPv1W13) $",
+	"@(#) $imageversion: 5044p3GW_WL23D2D1GA_WLMLO1651633(BSPv1W13) $",
+	"@(#) $imgversion: 5.04L.04p3 $",
+	"@(#) $imgversion: 5.04L.04p3 $",
+];
+
+export function layout(kernel: Uint8Array, dtb: Uint8Array, timestamp: number, files?: { kernel: string; dtb: string }): Node {
+	const hash = (x: Uint8Array): Node => [["value", { b: sha(x) }], ["algo", { s: "sha256" }]];
+	return [
+		["timestamp", { u: timestamp }],
+		["description", { s: "Simple image with ATF and optional OP-TEE support" }],
+		["#address-cells", { u: 1 }],
+		...IDENT.map((s, i): [string, Value] => [`ident_${i + 1}`, { s }]),
+		["images", [
+			["kernel", [
+				["description", { s: "Linux kernel" }],
+				["data", { b: kernel, file: files?.kernel }],
+				["type", { s: "kernel" }],
+				["os", { s: "linux" }],
+				["arch", { s: "arm" }],
+				["compression", { s: "lzma" }],
+				["load", { u: LOAD }],
+				["entry", { u: LOAD }],
+				["hash-1", hash(kernel)],
+			]],
+			["fdt_96764SV1", [
+				["description", { s: "dtb" }],
+				["data", { b: dtb, file: files?.dtb }],
+				["type", { s: "flat_dt" }],
+				["arch", { s: "arm" }],
+				["compression", { s: "none" }],
+				["hash-1", hash(dtb)],
+			]],
+		]],
+		["configurations", [
+			["default", { s: "conf_ub_96764SV1" }],
+			["conf_lx_96764SV1", [
+				["description", { s: "BRCM 63xxx linux" }],
+				["kernel", { s: "kernel" }],
+				["fdt", { s: "fdt_96764SV1" }],
+			]],
+		]],
 	];
-	const diff = [...new Set([...a.keys(), ...b.keys()])].filter((x) => !eq(a.get(x), b.get(x))).sort();
-	const extra = diff.filter((x) => !expected.includes(x));
-	if (extra.length) fail(`unexpected FIT changes: ${extra.join(", ")}`);
 }
 
-async function its(inp: string, kernelPath: string, dtbPath: string, out: string) {
-	let s = await Bun.file(inp).text();
-	s = setImage(s, "kernel", kernelPath, await read(kernelPath));
-	s = setImage(s, "fdt_96764SV1", dtbPath, await read(dtbPath));
-	await Bun.write(out, s);
+const isNode = (x: Value | Node): x is Node => Array.isArray(x);
+
+export function encode(v: Value): Uint8Array {
+	if ("s" in v) return new TextEncoder().encode(v.s + "\0");
+	if ("u" in v) {
+		const out = new Uint8Array(4);
+		new DataView(out.buffer).setUint32(0, v.u);
+		return out;
+	}
+	return v.b;
 }
 
-async function verify(rel: string, neu: string, kernelPath: string, dtbPath: string) {
-	verifyFit(props(await read(rel)), props(await read(neu)), await read(kernelPath), await read(dtbPath));
-	console.log("FIT: our kernel and device tree, hashes correct, everything else as in the release");
+export function toIts(root: Node): string {
+	const lines = ["/dts-v1/;", "", "/ {"];
+	const walk = (n: Node, depth: number) => {
+		const tab = "\t".repeat(depth);
+		for (const [name, x] of n) {
+			if (isNode(x)) {
+				lines.push(`${tab}${name} {`);
+				walk(x, depth + 1);
+				lines.push(`${tab}};`);
+			} else if ("s" in x) lines.push(`${tab}${name} = "${x.s}";`);
+			else if ("u" in x) lines.push(`${tab}${name} = <0x${x.u.toString(16)}>;`);
+			else if (x.file) lines.push(`${tab}${name} = /incbin/("${x.file}");`);
+			else lines.push(`${tab}${name} = [${Buffer.from(x.b).toString("hex")}];`);
+		}
+	};
+	walk(root, 1);
+	lines.push("};", "");
+	return lines.join("\n");
+}
+
+export function flatten(root: Node): Map<string, Uint8Array> {
+	const res = new Map<string, Uint8Array>();
+	const walk = (n: Node, path: string) => {
+		for (const [name, x] of n) {
+			if (isNode(x)) walk(x, `${path}/${name}`);
+			else res.set(`${path}:${name}`, encode(x));
+		}
+	};
+	walk(root, "");
+	return res;
+}
+
+export function verifyFit(fit: Map<string, Uint8Array>, kernel: Uint8Array, dtb: Uint8Array) {
+	const ts = fit.get(":timestamp") ?? fail("no timestamp");
+	if (ts.length !== 4) fail("timestamp is not one cell");
+	const want = flatten(layout(kernel, dtb, new DataView(ts.buffer, ts.byteOffset, 4).getUint32(0)));
+	const eq = (x?: Uint8Array, y?: Uint8Array) => !!x && !!y && Buffer.from(x).equals(Buffer.from(y));
+	const diff = [...new Set([...want.keys(), ...fit.keys()])].filter((k) => !eq(want.get(k), fit.get(k))).sort();
+	if (diff.length) fail(`FIT differs from the bootfs layout: ${diff.join(", ")}`);
+}
+
+async function its(kernelPath: string, dtbPath: string, timestamp: string, out: string) {
+	if (!/^[0-9]+$/.test(timestamp)) fail(`timestamp ${timestamp} is not a number`);
+	const root = layout(await read(kernelPath), await read(dtbPath), Number(timestamp), { kernel: kernelPath, dtb: dtbPath });
+	await Bun.write(out, toIts(root));
+}
+
+async function verify(fit: string, kernelPath: string, dtbPath: string) {
+	verifyFit(props(await read(fit)), await read(kernelPath), await read(dtbPath));
+	console.log("FIT: our kernel and device tree, hashes correct, layout as the loader expects");
 }
 
 if (import.meta.main) {
 	const [cmd, ...a] = Bun.argv.slice(2);
 	try {
 		if (cmd === "its" && a.length === 4) await its(a[0], a[1], a[2], a[3]);
-		else if (cmd === "verify" && a.length === 4) await verify(a[0], a[1], a[2], a[3]);
+		else if (cmd === "verify" && a.length === 3) await verify(a[0], a[1], a[2]);
 		else {
-			console.error("usage: fit.ts its IN.its IMAGE.lzma DTB OUT.its | verify REL.itb NEW.itb IMAGE.lzma DTB");
+			console.error("usage: fit.ts its IMAGE.lzma DTB TIMESTAMP OUT.its | verify NEW.itb IMAGE.lzma DTB");
 			process.exit(2);
 		}
 	} catch (e) {

@@ -50,7 +50,6 @@ MERLIN_RAW=https://raw.githubusercontent.com/RMerl/asuswrt-merlin.ng/$MERLIN_COM
 # file  sha256  url
 SOURCES="
 linux-$KVER.tar.xz $KSHA https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz
-rel-bootfs-release.itb fd17fcd690e1aa6f141241667f252e87b4290a15a52077f719e1338a07ff5a35 $REL_URL/bootfs-release.itb
 rel-src.tar.gz 2f17e4a92aa8bac28f6001ff1855b5873af1bd980ee18abbb344a5930ccb46a6 $REL_URL/cudy-wr3600-6.6-src-2026-11-24.tar.gz
 wifi-reference-rootfs.sq 0684a90947493c7733cecfd3f4f394fbd1fc0b50a88a00a51c1ccda2fa75b534 $WIFI_REL_URL/rootfs.sq
 blackfin_b0_firmware.bin c63351f36034ceeeb77ad25679039b25df4d2c476667c7ed8e381194a7996fce $MERLIN_RAW/bcmdrivers/opensource/phy/firmware/blackfin_b0_firmware.bin
@@ -149,19 +148,19 @@ world() {
 
 images() {
 	say "images into /work/out"
-	local bin=openwrt/bin/targets/bcm6764/generic K I=/work/img max=$((27 * 126976)) bsz b
+	local bin=openwrt/bin/targets/bcm6764/generic K I=/work/img max=$((27 * 126976)) bsz b ts
 	K=$(echo openwrt/build_dir/target-*/linux-bcm6764_generic/linux-"$KVER")
 	[ -f "$K/arch/arm/boot/Image" ] || die "no kernel Image in $K; run ./build.sh world"
 	rm -rf "$I" out
 	mkdir -p "$I" out
-	# the release recipe: LZMA SDK 4.65 -d23, the port's release FIT as the template
+	# LZMA SDK 4.65 -d23; the FIT layout is in tools/fit.ts
 	openwrt/staging_dir/host/bin/lzma e "$K/arch/arm/boot/Image" "$I/Image.lzma" -d23 > /dev/null
-	"$K/scripts/dtc/dtc" -I dtb -O dts -q dl/rel-bootfs-release.itb > "$I/rel.its"
+	ts=$(git -C openwrt log -1 --format=%ct)
 	for b in R77 R69 R82; do
 		"$K/scripts/dtc/dtc" -I dts -O dtb -q -o "$I/$b.dtb" "/src/dts/fdt_96764SV1-612-$b.dts"
-		bun /src/tools/fit.ts its "$I/rel.its" "$I/Image.lzma" "$I/$b.dtb" "$I/$b.its"
+		bun /src/tools/fit.ts its "$I/Image.lzma" "$I/$b.dtb" "$ts" "$I/$b.its"
 		"$K/scripts/dtc/dtc" -I dts -O dtb -q -o "out/cudy-wr3600-bootfs-${b,,}.itb" "$I/$b.its"
-		bun /src/tools/fit.ts verify dl/rel-bootfs-release.itb "out/cudy-wr3600-bootfs-${b,,}.itb" "$I/Image.lzma" "$I/$b.dtb"
+		bun /src/tools/fit.ts verify "out/cudy-wr3600-bootfs-${b,,}.itb" "$I/Image.lzma" "$I/$b.dtb"
 		bsz=$(stat -c%s "out/cudy-wr3600-bootfs-${b,,}.itb")
 		[ "$bsz" -le "$max" ] || die "$b bootfs is $bsz bytes, over 27 LEB ($max)"
 		echo "bootfs $b: $bsz bytes, $(( (bsz + 126975) / 126976 )) of 27 LEB"
