@@ -8,6 +8,9 @@
  *   without an interrupt (polling, as the 6.6.93 release does)
  * - spi-nand fixed partitions loader/bdinfo/image = the stock mtdparts
  * - brcm-therm also compatible brcm,bcm6764-thermal (117 patch driver)
+ * - reserved-memory ramoops for pstore: 1 MiB at 255 MiB, above the 128 MiB
+ *   u-boot places the fdt and kernel in and far below the top of ram that
+ *   u-boot relocates itself to
  */
 /dts-v1/;
 
@@ -149,6 +152,15 @@
 			align = <0x100000>;
 			reg = <0x00 0x00 0x00 0x00>;
 			phandle = <0x07>;
+		};
+
+		ramoops@ff00000 {
+			compatible = "ramoops";
+			reg = <0x00 0xff00000 0x00 0x100000>;
+			record-size = <0x10000>;
+			console-size = <0x40000>;
+			pmsg-size = <0x10000>;
+			no-map;
 		};
 	};
 
