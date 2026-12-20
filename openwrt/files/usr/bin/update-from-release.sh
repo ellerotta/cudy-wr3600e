@@ -101,7 +101,7 @@ img=$(image_board "$BOOTFS")
 root_ubiblock() {
 	mm=$(awk '$5 == "/" || $5 == "/rom" { for (i = 7; i < NF; i++) if ($i == "-") { if ($(i + 1) == "squashfs") print $3; break } }' /proc/self/mountinfo | head -n1)
 	for b in /sys/class/block/ubiblock0_*; do
-		[ -n "$mm" ] && [ "$(cat "$b/dev" 2>/dev/null)" = "$mm" ] && echo "/dev/${b##*/}"
+		if [ -n "$mm" ] && [ "$(cat "$b/dev" 2>/dev/null)" = "$mm" ]; then echo "/dev/${b##*/}"; fi
 	done
 }
 ROOTDEV=$(cat /tmp/.cudy-rootdev 2>/dev/null)
