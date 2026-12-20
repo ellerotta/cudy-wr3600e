@@ -23,14 +23,20 @@ the 24.10 port's release; that series stays on the `v0.1.x` tags.
 | board | model in the device tree | this series |
 |---|---|---|
 | WR3600E | `Broadcom BCM96764/R82` | yes, tested on one unit |
-| WR3600 | `Broadcom BCM96764/R77` | no image |
-| WR3600H | `Broadcom BCM96764/R69` | no image |
+| WR3600 | `Broadcom BCM96764/R77` | image built, untested |
+| WR3600H | `Broadcom BCM96764/R69` | image built, untested |
 
-There is no WR3600 or WR3600H image of this series. The 25.12 port targets
-the WR3600, but our rootfs is the WR3600E's (its Ethernet module arguments,
-WAN, Wi-Fi identity and storage are all R82), so a WR3600 bootfs does not
-fall out of it; the WR3600H needs its 2.5G WAN PHY on top. Every installer
-here refuses any board but the R82.
+One rootfs serves all three boards; each has its own bootfs (same kernel,
+its own device tree). The WR3600 and WR3600H images of this series have
+never run on those boards. The rootfs tells the boards apart by the device
+tree model (an R77 tree with `port_sgmii1` enabled is a WR3600H, as the 24.10
+port's R69 tree says R77): `cudy-e-wan` only runs on the R82; on the R69 a
+preinit hook (`76_cudy_h_wan`) reloads the Ethernet modules with the
+WR3600H wiring (`wan_port=6`, serdes `cores=0x3`, as the 24.10 port's
+initramfs did) and loads `cudy-h-wan.ko` (the 24.10 port's cascade PHY
+driver) with the blackfin PHY firmware; `cudy-eth` takes the WAN port from
+`enet6764` (R77 0, R69 6, R82 0). Every installer takes the bootfs of the
+board it runs on and refuses any other board.
 
 ## What works
 
@@ -202,6 +208,15 @@ flash), fixed partitions `loader`/`bdinfo`/`image` on the SPI NAND (the stock
 The model stays `Broadcom BCM96764/R82`, which every installer reads. How
 the 6.6 tree was derived from the stock R82 tree is in `tools/mk-r82-dtb.ts`.
 
+`dts/fdt_96764SV1-612-R77.dts` and `-R69.dts` are the 24.10 port's own
+`fdt_96764SV1-66.dtb` and `fdt_96764SV1-66-R69.dtb` with the same five
+changes (compatible `cudy,wr3600-v1` and `cudy,wr3600h-v1`); the R69 one
+also gets the model `Broadcom BCM96764/R69`. They are not the 25.12 port's
+R77 tree: that tree is written for the 25.12 port's own Ethernet drivers,
+and this image runs the 24.10 port's (no `mtd-mac-address`, no external
+switch node, another systemport node name), as the 24.10 images do on the
+same boards.
+
 ## What the image is
 
 - the 25.12 port's bcm6764 target and packages, staged by its own
@@ -218,7 +233,9 @@ the 6.6 tree was derived from the stock R82 tree is in `tools/mk-r82-dtb.ts`.
   `cudy_device`), so its identity is what the 24.10 image used: base MAC from
   `eth1`, radios +2 and +3, and the factory NVRAM the 24.10 shim embeds,
   installed as `/usr/share/cudy-wifi/r82-board.nvm` (storage mode
-  `r82-cudy66-data`);
+  `r82-cudy66-data`). The WR3600 and WR3600H get the same, except a WR3600
+  with a valid `cudy_device` volume from the 25.12 port's installer, whose
+  MACs and calibration are used then;
 - `cudy-bootstate.ko`, `77_cudy_trial`, `cudy-trial-keep`,
   `update-from-release.sh` and `/lib/upgrade/platform.sh` for trial boots
   and updates; `cudy-platform` for the trial deadline and the boot log;
@@ -353,29 +370,33 @@ a `-` in them (`v0.2.0-rc1`) become prereleases.
 
 A release has these files:
 
-    cudy-wr3600-bootfs-r82.itb   kernel + R82 device tree
+    cudy-wr3600-bootfs-r77.itb   kernel + R77 device tree (WR3600)
+    cudy-wr3600-bootfs-r69.itb   kernel + R69 device tree (WR3600H)
+    cudy-wr3600-bootfs-r82.itb   kernel + R82 device tree (WR3600E)
     cudy-wr3600-rootfs.sq        the OpenWrt 25.12 rootfs
     install-on-router.sh         the on-router installer (from stock)
     cudy-wr3600-sysupgrade-X.Y.Z.tar
-                                 bootfs-r82.itb, rootfs.sq and SHA256SUMS, for
+                                 bootfs-r77/r69/r82.itb, rootfs.sq and
+                                 SHA256SUMS, for
                                  sysupgrade, LuCI and the installers
     manifest.json                what an updater reads first
     manifest.json.sig            usign signature of manifest.json
     SHA256SUMS                   for people
 
 The installers take the bootfs of the board they run on out of the tar and
-refuse a tar without one, so the R82-only tar is refused on a WR3600 or
-WR3600H. They also still read our 24.10 tars (`bootfs-r77/r69/r82.itb`, and
+refuse a tar without one. They also still read our 24.10 tars (`bootfs-r77/r69/r82.itb`, and
 the single-board `bootfs-release.itb` of v0.1.1), so going back works the
 same way.
 
-`manifest.json` (format 3: one board, the pinned sources in `base`):
+`manifest.json` (format 3: three boards, the pinned sources in `base`):
 
     {
       "format": 3,
       "name": "cudy-wr3600",
-      "device": "Cudy WR3600E",
+      "device": "Cudy WR3600, Cudy WR3600H, Cudy WR3600E",
       "boards": [
+        { "board": "R77", "device": "Cudy WR3600", "dt_model": "Broadcom BCM96764/R77", "bootfs": "cudy-wr3600-bootfs-r77.itb" },
+        { "board": "R69", "device": "Cudy WR3600H", "dt_model": "Broadcom BCM96764/R69", "bootfs": "cudy-wr3600-bootfs-r69.itb" },
         { "board": "R82", "device": "Cudy WR3600E", "dt_model": "Broadcom BCM96764/R82", "bootfs": "cudy-wr3600-bootfs-r82.itb" }
       ],
       "version": "0.2.0",
@@ -391,6 +412,8 @@ same way.
       "source": { "repo": "https://github.com/ellerotta/cudy-wr3600e", "commit": "..." },
       "bootfs_max": 3428352,
       "files": [
+        { "name": "cudy-wr3600-bootfs-r77.itb", "role": "bootfs", "board": "R77", "size": ..., "sha256": "..." },
+        { "name": "cudy-wr3600-bootfs-r69.itb", "role": "bootfs", "board": "R69", "size": ..., "sha256": "..." },
         { "name": "cudy-wr3600-bootfs-r82.itb", "role": "bootfs", "board": "R82", "size": ..., "sha256": "..." },
         { "name": "cudy-wr3600-rootfs.sq", "role": "rootfs", "size": ..., "sha256": "..." },
         { "name": "install-on-router.sh", "role": "installer", "size": ..., "sha256": "..." },
