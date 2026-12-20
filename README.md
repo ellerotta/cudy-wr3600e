@@ -253,7 +253,12 @@ It runs five steps, each of which you can run on its own:
 Everything after `container` runs inside the container, as your user, with
 the repository read-only at `/src` and `work/` at `/work`. `WORK=` moves the
 work directory, `JOBS=` sets the parallelism, `PODMAN_STORAGE=` puts
-podman's storage somewhere else. On a 12-thread desktop with 10 jobs, `make`
+podman's storage somewhere else, `HZ=` picks the kernel's timer frequency
+(100, 250, 300 or 1000; 1000 is what was tested), and
+`APK_SIGNING_KEY_FILE=` hands OpenWrt a fixed package signing key (a
+prime256v1 private key in PEM; without it OpenWrt makes a new one in every
+work tree and installs its public half as `/etc/apk/keys/public-key.pem`).
+On a 12-thread desktop with 10 jobs, `make`
 from an empty tree (host tools, toolchain, kernel, every package) took 32 min;
 a 4-core GitHub runner should need about 2-3 h of its 6 h limit (an estimate,
 not measured yet).
@@ -281,7 +286,19 @@ OpenWrt signs its packages with a key it generates per build tree
 (`/etc/apk/keys/public-key.pem` and the apk database change with it), and
 packages outside OpenWrt's git tree (ours, the feeds) take their timestamp
 from the mtime of `scripts/get_source_date_epoch.sh`, which `stage.sh` now
-pins to the OpenWrt commit time. The files the image runs are the same.
+pins to the OpenWrt commit time. With `APK_SIGNING_KEY_FILE` set to the same
+key, two fresh checkouts of a commit should give the same rootfs; without it,
+only the public key and the apk database differ. The workflow reads such a key
+from the `APK_SIGNING_KEY` secret when it is set.
+
+### Kernel config questions
+
+Open, not changed yet: the 25.12 port's kernel runs at `HZ=1000` with
+`HIGH_RES_TIMERS=y` and `STACKPROTECTOR` (regular) on, where the 24.10 release
+kernel ran at 100 Hz without high-resolution timers. sing-box's tproxy path is
+CPU-bound on this SoC and costs about 18 % more CPU per Mbit/s on 6.12 than
+on 6.6; which of the three (or something else) accounts for that is not
+measured. `HZ=` makes the first one a build-time choice.
 
 ### Broadcom binaries
 

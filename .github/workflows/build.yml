@@ -87,7 +87,12 @@ jobs:
       - name: Build
         env:
           VER: ${{ steps.ver.outputs.version }}
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
         run: |
+          if [ -n "$APK_SIGNING_KEY" ]; then
+            (umask 077; printf '%s\n' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/apk.pem")
+            export APK_SIGNING_KEY_FILE=$RUNNER_TEMP/apk.pem
+          fi
           ./build.sh container
           ./build.sh fetch
           ./build.sh prepare

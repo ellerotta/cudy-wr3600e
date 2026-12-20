@@ -50,6 +50,18 @@ OWRT_WORK=$O RAM_PROFILE=wifi RAM_STORAGE=read-only-ubi RAM_KERNEL_SERIES=6.12 R
 
 cp /src/dts/fdt_96764SV1-612-R82.dts "$T/files/arch/arm/boot/dts/broadcom/bcm96764-cudy.dts"
 cat "$S/kernel/config-$KVER" >> "$T/config-6.12"
+case $HZ in
+1000) ;;
+100 | 250 | 300)
+	sed -i -e '/^CONFIG_HZ=/d' -e '/^CONFIG_HZ_[0-9]*=y$/d' -e '/^# CONFIG_HZ_[0-9]* is not set$/d' "$T/config-6.12"
+	printf 'CONFIG_HZ=%s\nCONFIG_HZ_%s=y\n' "$HZ" "$HZ" >> "$T/config-6.12"
+	;;
+*) die "HZ=$HZ: 100, 250, 300 or 1000" ;;
+esac
+if [ -n "${APK_KEY:-}" ]; then
+	install -m 0600 "$APK_KEY" "$O/private-key.pem"
+	openssl ec -in "$O/private-key.pem" -pubout -out "$O/public-key.pem" 2>/dev/null || die "APK_SIGNING_KEY_FILE is not an EC private key"
+fi
 cp "$S/kernel/bcm6764/patches-6.12/"*.patch "$T/patches-6.12/"
 cp -R "$S/files/." "$T/base-files/"
 printf '%s\n' r82-cudy66-data > "$T/base-files/etc/cudy-storage-mode"

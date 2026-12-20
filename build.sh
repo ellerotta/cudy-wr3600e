@@ -19,7 +19,11 @@
 #
 # Environment: WORK (./work), JOBS (nproc), VER (/etc/cudy-release version,
 # default from scripts/release.sh version), PODMAN_STORAGE (podman --root and
-# --runroot under this directory instead of the user default).
+# --runroot under this directory instead of the user default), HZ (kernel
+# timer frequency: 100, 250, 300 or 1000, default 1000 as tested),
+# APK_SIGNING_KEY_FILE (prime256v1 private key in PEM for OpenWrt's package
+# signing; without it OpenWrt makes a new one per work tree, and its public
+# half in /etc/apk/keys differs between work trees).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -72,9 +76,14 @@ container() {
 in_container() {
 	mkdir -p "$WORK"
 	[ -n "${VER:-}" ] || VER=$("$HERE/scripts/release.sh" version)
+	local key=()
+	if [ -n "${APK_SIGNING_KEY_FILE:-}" ]; then
+		[ -f "$APK_SIGNING_KEY_FILE" ] || die "APK_SIGNING_KEY_FILE $APK_SIGNING_KEY_FILE does not exist"
+		key=(-v "$(realpath "$APK_SIGNING_KEY_FILE"):/run/apk-signing-key.pem:ro,Z" -e APK_KEY=/run/apk-signing-key.pem)
+	fi
 	podman_ run --rm --userns=keep-id --hostname wr3600e-build \
-		-v "$HERE:/src:ro,Z" -v "$WORK:/work:Z" -w /work \
-		-e HOME=/work/home -e JOBS="$JOBS" -e VER="$VER" -e CUDY_BUILD_CONTAINER=1 \
+		-v "$HERE:/src:ro,Z" -v "$WORK:/work:Z" -w /work "${key[@]}" \
+		-e HOME=/work/home -e JOBS="$JOBS" -e VER="$VER" -e HZ="${HZ:-1000}" -e CUDY_BUILD_CONTAINER=1 \
 		"$IMAGE" bash /src/build.sh "$@"
 }
 
@@ -117,7 +126,7 @@ fetch() {
 
 prepare() {
 	say "stage the R82 target into /work/openwrt"
-	KVER=$KVER KSHA=$KSHA VER=$VER OPENWRT_COMMIT=$OPENWRT_COMMIT TP_COMMIT=$TP_COMMIT PORT_COMMIT=$PORT_COMMIT \
+	KVER=$KVER KSHA=$KSHA VER=$VER HZ=$HZ OPENWRT_COMMIT=$OPENWRT_COMMIT TP_COMMIT=$TP_COMMIT PORT_COMMIT=$PORT_COMMIT \
 		bash /src/openwrt/stage.sh
 }
 
