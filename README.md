@@ -45,7 +45,10 @@ to the bytes in a release) runs on our WR3600E V1.0 as a trial boot next to
 v0.1.1: LAN on LAN1-3, PPPoE on the WAN jack, DHCP with the static leases
 from 24.10, both radios with clients, the new Ethernet driver; WAN downloads
 at 200-208 Mbit/s (the line's cap) with 1-16 % CPU, ping wired PC -> router
-0.2 ms. The soak is still running.
+0.2 ms. The soak is still running. 5 GHz Wi-Fi, wired PC to one client,
+Mbit/s, two runs each, before -> after the wl worker CPUs left out of receive
+steering and the guard-only packet check: download 4 streams 322/239 ->
+333/431, 8 streams 305/329 -> 426/395, upload 4 streams 215/223 -> 256/200.
 
 Not tried on hardware yet: an install from stock with this series, keeping a
 trial (`cudy-trial-keep --yes`), sysupgrade from 25.12 to the next 25.12

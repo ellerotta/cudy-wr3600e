@@ -96,10 +96,14 @@ Or on the router:
 
     sysupgrade /tmp/cudy-wr3600-sysupgrade-X.Y.Z.tar
 
-`sysupgrade -T` only checks the image. The check refuses a tar without an R82
-bootfs outright, and it refuses to overwrite a foreign rootfs (stock) in the
-other slot, or to start during a trial boot, unless forced (`sysupgrade -F`,
-LuCI's "Force upgrade"). Without "Keep settings" (`sysupgrade -n`) the
+The trial boot resets itself 900 s after boot (a watchdog deadline, as from
+24.10) unless `/etc/cudy-keep` exists or `cudy-trial-keep --yes` commits the
+slot; either clears the deadline.
+
+`sysupgrade -T` only checks the image. The check refuses a tar without a
+bootfs for this board outright, and it refuses to overwrite a foreign rootfs
+(stock) in the other slot, or to start during a trial boot, unless forced
+(`sysupgrade -F`, LuCI's "Force upgrade"). Without "Keep settings" (`sysupgrade -n`) the
 settings volume is wiped after the write, the 24.10 settings on it included.
 
 The updater can also be run by hand, with the tar or the two files:
