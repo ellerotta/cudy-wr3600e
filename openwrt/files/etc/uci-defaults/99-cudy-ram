@@ -1,0 +1,17 @@
+#!/bin/sh
+uci -q get 'network.@globals[0]' >/dev/null ||
+	uci -q set 'network.globals=globals'
+uci -q get 'network.@globals[0].packet_steering' >/dev/null ||
+	uci -q set 'network.@globals[0].packet_steering=2'
+uci -q commit network
+/usr/libexec/cudy-2410-migrate /overlay/upper/etc/config 2>&1 |
+	tee -a /overlay/owrt25/migrate.log | logger -t cudy-2410-migrate
+chmod 0600 /etc/config/cudy_wifi_boot
+uci -q batch <<'EOT'
+set dhcp.lan.ra='disabled'
+set dhcp.lan.dhcpv6='disabled'
+set dhcp.lan.ndp='disabled'
+commit network
+commit dhcp
+EOT
+exit 0

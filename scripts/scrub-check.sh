@@ -56,7 +56,7 @@ git rev-parse HEAD >/dev/null 2>&1 &&
 # no Python: tools are bash, POSIX sh on the router, or TypeScript for bun
 report "python files" "$(printf '%s\n' "${files[@]}" | grep -E '\.py$')"
 report "python shebang" "$(grep -InE '^#!.*python' "${files[@]}" 2>/dev/null)"
-report "python in patches" "$(grep -nE '^\+\+\+ b/.*\.py$|^\+.*python3? -' patches/*.patch 2>/dev/null)"
+report "python in patches" "$(printf '%s\n' "${files[@]}" | grep -E '\.(patch|diff)$' | xargs grep -nE '^\+\+\+ b/.*\.py$|^\+.*python3? -' 2>/dev/null)"
 
 # no Broadcom binaries
 report "broadcom blobs" "$(printf '%s\n' "${files[@]}" | grep -Ei '(^|/)(wl|hnd|wlshared)\.ko$|\.(bin|trx|itb|sq|ko)$')"

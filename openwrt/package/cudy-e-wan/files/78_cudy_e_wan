@@ -1,0 +1,42 @@
+#!/bin/sh
+# Cudy WR3600E (board BCM96764/R82): all four jacks are on the external
+# BCM53134; jack "WAN" is switch port 3, LAN1-3 are ports 0-2. The SoC GPHY
+# port that is the WAN on the WR3600 (R77) is not wired on this board.
+#
+# Runs early in preinit so the window in which the switch still forwards
+# between all ports (extsw6764 opens it any-to-any in the initramfs) is a few
+# seconds of boot, before any service is up.
+
+cudy_e_wan_log() { echo "cudy-e-wan: $*" > /dev/kmsg 2>/dev/null; }
+
+cudy_e_wan() {
+	local M base mac last
+
+	case "$(tr -d '\000' < /proc/device-tree/model 2>/dev/null)" in
+	*BCM96764/R82*) ;;
+	*) return 0 ;;
+	esac
+	M=/lib/modules/$(uname -r)
+	[ -e /sys/class/net/eth1 ] || { cudy_e_wan_log "no eth1 (enet6764 split not loaded?); no WAN"; return 0; }
+	if ! insmod "$M/cudy-e-wan.ko" 2>/dev/null; then
+		cudy_e_wan_log "cudy-e-wan.ko failed (see dmesg); WAN not available"
+		return 0
+	fi
+	# factory WAN MAC = LAN MAC + 1 (stock R82 DT: mtd-mac-address-increment
+	# on port_ext_gphy3), same last-byte arithmetic as sysport6764.c
+	base=$(cat /sys/class/net/eth1/address)
+	last=$(printf '%02x' $(( (0x${base##*:} + 1) & 0xff )))
+	mac=${base%:*}:$last
+	if [ -e /sys/class/net/eth0 ] && [ ! -e /sys/class/net/eth0/lower_eth1 ]; then
+		ip link set dev eth0 down 2>/dev/null
+		ip link set dev eth0 name gphy0 || { cudy_e_wan_log "cannot rename eth0; no WAN"; return 0; }
+	fi
+	ip link set dev eth1 up
+	ip link add link eth1 name eth0 type vlan id 2 ||
+		{ cudy_e_wan_log "cannot create the WAN VLAN device; no WAN"; return 0; }
+	ip link set dev eth0 address "$mac" || cudy_e_wan_log "cannot set the WAN MAC $mac"
+	ip link set dev eth0 up
+	cudy_e_wan_log "WAN = switch port 3 as eth0 (eth1 VLAN 2, $mac), LAN1-3 = eth1"
+}
+
+boot_hook_add preinit_main cudy_e_wan

@@ -1,0 +1,342 @@
+#!/usr/bin/ucode -S
+// first boot of the 25.12 image: settings from the 24.10 overlay (read only)
+// usage: cudy-2410-migrate <24.10 config dir> [<config dir>] [<cudy-ap-channels>]
+// wan, network globals, lan address, dhcp lan + static hosts and wi-fi are taken
+// over; lan is always a netifd br-lan on eth1. no secret is ever printed
+
+import * as uci from 'uci';
+import { readfile, access } from 'fs';
+import { sha1 } from 'digest';
+
+const src_dir = ARGV[0] ?? '/overlay/upper/etc/config';
+const dst_dir = ARGV[1] ?? '/etc/config';
+const channels_file = ARGV[2] ?? '/usr/share/cudy-wifi/cudy-ap-channels';
+
+const old = uci.cursor(src_dir, '/tmp/.cudy-2410-migrate');
+const cfg = uci.cursor(dst_dir);
+
+function note(msg) {
+	print(`cudy-2410-migrate: ${msg}\n`);
+}
+
+function first_section(c, conf, type) {
+	let found = null;
+	c.foreach(conf, type, (s) => { found = s; return false; });
+	return found;
+}
+
+function sections(c, conf, type, want) {
+	let names = [];
+	c.foreach(conf, type, (s) => { if (!want || want(s)) push(names, s['.name']); });
+	return names;
+}
+
+function copy_options(from, conf, name, skip) {
+	for (let k, v in from) {
+		if (substr(k, 0, 1) == '.' || (skip && k in skip))
+			continue;
+		cfg.set(conf, name, k, v);
+	}
+}
+
+// ---- network
+function migrate_network() {
+	let lanip = old.get('wifi66', 'settings', 'lan') ?? old.get('cudy_wifi', 'settings', 'lan');
+	let ip = '192.168.10.1', mask = '255.255.255.0';
+	let m = lanip ? match(lanip, /^([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)(\/([0-9]+))?$/) : null;
+	if (m) {
+		ip = m[1];
+		if (m[3] != null && +m[3] >= 8 && +m[3] <= 30) {
+			let bits = +m[3], n = [];
+			for (let i = 0; i < 4; i++) {
+				let b = bits >= 8 ? 8 : (bits > 0 ? bits : 0);
+				push(n, 256 - (1 << (8 - b)));
+				bits -= b;
+			}
+			mask = join('.', n);
+		}
+	}
+	else if (lanip)
+		note('24.10 lan address not usable, using 192.168.10.1/24');
+
+	// br-lan on eth1, whatever config_generate made of the board
+	for (let n in sections(cfg, 'network', 'device', (s) => s.name == 'br-lan'))
+		cfg.delete('network', n);
+	let dev = cfg.add('network', 'device');
+	cfg.set('network', dev, 'name', 'br-lan');
+	cfg.set('network', dev, 'type', 'bridge');
+	cfg.set('network', dev, 'ports', [ 'eth1' ]);
+
+	let ula = cfg.get('network', 'lan', 'ip6assign');
+	cfg.delete('network', 'lan');
+	cfg.set('network', 'lan', 'interface');
+	cfg.set('network', 'lan', 'device', 'br-lan');
+	cfg.set('network', 'lan', 'proto', 'static');
+	cfg.set('network', 'lan', 'ipaddr', ip);
+	cfg.set('network', 'lan', 'netmask', mask);
+	if (ula)
+		cfg.set('network', 'lan', 'ip6assign', ula);
+
+	let wan = old.get_all('network', 'wan');
+	if (wan) {
+		cfg.delete('network', 'wan');
+		cfg.set('network', 'wan', 'interface');
+		copy_options(wan, 'network', 'wan', { device: 1, ifname: 1 });
+		cfg.set('network', 'wan', 'device', 'eth0');
+		// 24.10 has no wan6 next to it: no dhcpv6 client on eth0 either
+		if (!old.get('network', 'wan6'))
+			cfg.delete('network', 'wan6');
+	}
+
+	let g = first_section(old, 'network', 'globals');
+	if (g) {
+		let name = first_section(cfg, 'network', 'globals')?.['.name'];
+		if (!name) {
+			name = 'globals';
+			cfg.set('network', name, 'globals');
+		}
+		copy_options(g, 'network', name);
+	}
+	cfg.commit('network');
+	note(`lan ${ip}/${mask} on br-lan (eth1), wan ${wan ? wan.proto + ' from 24.10' : 'default'}`);
+}
+
+// ---- dhcp
+function migrate_dhcp() {
+	let lan = old.get_all('dhcp', 'lan');
+	if (lan) {
+		for (let k in [ 'start', 'limit', 'leasetime' ])
+			if (lan[k] != null)
+				cfg.set('dhcp', 'lan', k, lan[k]);
+	}
+	let hosts = 0;
+	for (let n in sections(cfg, 'dhcp', 'host'))
+		cfg.delete('dhcp', n);
+	old.foreach('dhcp', 'host', (s) => {
+		let n = s['.anonymous'] ? cfg.add('dhcp', 'host') : s['.name'];
+		if (!s['.anonymous'])
+			cfg.set('dhcp', n, 'host');
+		copy_options(s, 'dhcp', n);
+		hosts++;
+	});
+	cfg.commit('dhcp');
+	note(`dhcp lan ${lan ? 'from 24.10' : 'default'}, ${hosts} static hosts`);
+}
+
+// ---- firewall: lan zone on lan, wan zone on wan/wan6, lan -> wan
+function migrate_firewall() {
+	let have = {};
+	cfg.foreach('firewall', 'zone', (s) => {
+		if (s.name == 'lan') {
+			cfg.set('firewall', s['.name'], 'network', [ 'lan' ]);
+			have.lan = true;
+		}
+		else if (s.name == 'wan') {
+			cfg.set('firewall', s['.name'], 'network', [ 'wan', 'wan6' ]);
+			cfg.set('firewall', s['.name'], 'masq', '1');
+			cfg.set('firewall', s['.name'], 'mtu_fix', '1');
+			have.wan = true;
+		}
+	});
+	let zone = (name, input, forward, nets) => {
+		let z = cfg.add('firewall', 'zone');
+		cfg.set('firewall', z, 'name', name);
+		cfg.set('firewall', z, 'input', input);
+		cfg.set('firewall', z, 'output', 'ACCEPT');
+		cfg.set('firewall', z, 'forward', forward);
+		cfg.set('firewall', z, 'network', nets);
+		return z;
+	};
+	if (!have.lan)
+		zone('lan', 'ACCEPT', 'ACCEPT', [ 'lan' ]);
+	if (!have.wan) {
+		let z = zone('wan', 'REJECT', 'REJECT', [ 'wan', 'wan6' ]);
+		cfg.set('firewall', z, 'masq', '1');
+		cfg.set('firewall', z, 'mtu_fix', '1');
+	}
+	let fwd = false;
+	cfg.foreach('firewall', 'forwarding', (s) => { if (s.src == 'lan' && s.dest == 'wan') fwd = true; });
+	if (!fwd) {
+		let f = cfg.add('firewall', 'forwarding');
+		cfg.set('firewall', f, 'src', 'lan');
+		cfg.set('firewall', f, 'dest', 'wan');
+	}
+	cfg.commit('firewall');
+}
+
+// ---- wi-fi: 24.10 /etc/config/wireless -> cudy_wifi_boot
+function tohex(s) {
+	let h = '';
+	for (let i = 0; i < length(s); i++)
+		h += sprintf('%02x', ord(s, i));
+	return h;
+}
+
+function unhex(h) {
+	let s = '';
+	for (let i = 0; i < length(h); i += 2)
+		s += chr(hex(substr(h, i, 2)));
+	return s;
+}
+
+function pads(key) {
+	let ipad = '', opad = '';
+	for (let i = 0; i < 64; i++) {
+		let k = i < length(key) ? ord(key, i) : 0;
+		ipad += chr(k ^ 0x36);
+		opad += chr(k ^ 0x5c);
+	}
+	return [ ipad, opad ];
+}
+
+// wpa psk: pbkdf2-hmac-sha1(passphrase, ssid, 4096, 32), as the settings backend
+function wpa_psk(pass, ssid) {
+	let p = pads(pass), out = '';
+	let hmac = (msg) => unhex(sha1(p[1] + unhex(sha1(p[0] + msg))));
+	for (let block = 1; length(out) < 32; block++) {
+		let u = hmac(ssid + chr(0, 0, 0, block)), t = [];
+		for (let i = 0; i < 20; i++)
+			push(t, ord(u, i));
+		for (let r = 1; r < 4096; r++) {
+			u = hmac(u);
+			for (let i = 0; i < 20; i++)
+				t[i] ^= ord(u, i);
+		}
+		for (let i = 0; i < 20; i++)
+			out += chr(t[i]);
+	}
+	return tohex(substr(out, 0, 32));
+}
+
+function printable_password(k) {
+	return type(k) == 'string' && length(k) >= 8 && length(k) <= 63 && match(k, /^[\x20-\x7e]+$/);
+}
+
+function valid_ssid(s) {
+	if (type(s) != 'string' || length(s) < 1 || length(s) > 32)
+		return false;
+	for (let i = 0; i < length(s); i++)
+		if (ord(s, i) < 0x20 || ord(s, i) == 0x7f)
+			return false;
+	return true;
+}
+
+const ch5 = [ 36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128,
+	132, 136, 140, 144, 149, 153, 157, 161, 165, 169, 173, 177 ];
+
+// cudy-wifi-boot's country_channel_allowed()
+let channel_rows = null;
+function channel_allowed(country, band, channel, width) {
+	if (channel_rows == null) {
+		channel_rows = {};
+		for (let l in split(readfile(channels_file) ?? '', '\n')) {
+			let f = split(trim(l), /[ \t]+/);
+			if (length(f) == 7)
+				channel_rows[f[0]] = f;
+		}
+	}
+	let row = channel_rows[country];
+	if (!row)
+		return false;
+	let col = { '2g:20': 1, '2g:40': 2, '5g:20': 3, '5g:40': 4, '5g:80': 5, '5g:160': 6 }[`${band}:${width}`];
+	let bit = band == '2g' ? (channel >= 1 && channel <= 13 ? channel - 1 : -1) : index(ch5, channel);
+	if (col == null || bit < 0)
+		return false;
+	return ((+row[col] >> bit) & 1) == 1;
+}
+
+function width_of(htmode) {
+	let m = match(htmode ?? '', /([0-9]+)$/);
+	return m ? +m[1] : null;
+}
+
+function migrate_wifi() {
+	let bands = {};
+	let country = null;
+	old.foreach('wireless', 'wifi-device', (d) => {
+		let band = d.band ?? { '11a': '5g', '11g': '2g' }[d.hwmode];
+		if (band != '2g' && band != '5g' || bands[band])
+			return;
+		if (!country && match(uc(d.country ?? ''), /^[A-Z][A-Z]$/))
+			country = uc(d.country);
+		let b = { device: d['.name'], channel: d.channel, width: width_of(d.htmode) };
+		old.foreach('wireless', 'wifi-iface', (i) => {
+			if (i.device != d['.name'] || (i.mode ?? 'ap') != 'ap' || b.iface)
+				return;
+			b.iface = i;
+		});
+		bands[band] = b;
+	});
+	country ??= cfg.get('cudy_wifi_boot', 'main', 'country') ?? 'RU';
+
+	cfg.set('cudy_wifi_boot', 'main', 'enabled', '1');
+	cfg.set('cudy_wifi_boot', 'main', 'country', country);
+	let report = [];
+	for (let band in [ '2g', '5g' ]) {
+		let b = bands[band] ?? {}, i = b.iface;
+		let enc = i?.encryption ?? 'none', key = i?.key, ssid = i?.ssid, sec;
+		if (match(enc, /^sae-mixed/)) sec = 'wpa2wpa3';
+		else if (match(enc, /^sae/)) sec = 'wpa3';
+		else if (match(enc, /^psk/)) sec = 'wpa2';
+		else if (enc == 'none' || enc == 'owe') sec = 'open';
+
+		let from = '24.10';
+		if (!i || !valid_ssid(ssid) || sec == null ||
+		    (sec != 'open' && !printable_password(key) &&
+		     !(sec == 'wpa2' && match(key ?? '', /^[0-9a-fA-F]{64}$/)))) {
+			// factory defaults
+			ssid = 'CudyWR3600';
+			key = '12345678';
+			sec = 'wpa2';
+			from = i ? 'factory (24.10 entry unusable)' : 'factory (none in 24.10)';
+		}
+		cfg.set('cudy_wifi_boot', 'main', `ssid2_${band}`, tohex(ssid));
+		cfg.set('cudy_wifi_boot', 'main', `security_${band}`, sec);
+		cfg.delete('cudy_wifi_boot', 'main', `psk_${band}`);
+		cfg.delete('cudy_wifi_boot', 'main', `sae_password_hex_${band}`);
+		if (sec == 'wpa2')
+			cfg.set('cudy_wifi_boot', 'main', `psk_${band}`,
+				length(key) == 64 ? lc(key) : wpa_psk(key, ssid));
+		else if (sec != 'open')
+			cfg.set('cudy_wifi_boot', 'main', `sae_password_hex_${band}`, tohex(key));
+		cfg.set('cudy_wifi_boot', 'main', `hidden_${band}`, i?.hidden == '1' ? '1' : '0');
+		cfg.set('cudy_wifi_boot', 'main', `isolate_${band}`, i?.isolate == '1' ? '1' : '0');
+
+		// channel and width, only what cudy-wifi-boot accepts for the country
+		let ch = +(b.channel ?? 0), w = b.width ?? 20;
+		let def = band == '2g' ? 1 : 36;
+		if (!(band == '2g' ? ch >= 1 && ch <= 13 : index(ch5, ch) >= 0))
+			ch = def;
+		let widths = band == '2g' ? [ 40, 20 ] : [ 160, 80, 40, 20 ];
+		let pick = null;
+		for (let c in [ ch, def ]) {
+			for (let x in widths)
+				if (x <= w && channel_allowed(country, band, c, x) && pick == null)
+					pick = [ c, x ];
+			if (pick)
+				break;
+		}
+		pick ??= [ def, 20 ];
+		cfg.set('cudy_wifi_boot', 'main', `channel_${band}`, `${pick[0]}`);
+		if (band == '2g')
+			cfg.set('cudy_wifi_boot', 'main', 'width_2g', `${pick[1]}`);
+		else if (pick[1] > 40) {
+			cfg.set('cudy_wifi_boot', 'main', 'width_5g', '20');
+			cfg.set('cudy_wifi_boot', 'main', 'wide_width_5g', `${pick[1]}`);
+		}
+		else {
+			cfg.set('cudy_wifi_boot', 'main', 'width_5g', `${pick[1]}`);
+			cfg.delete('cudy_wifi_boot', 'main', 'wide_width_5g');
+		}
+		push(report, `${band} ${from} ${sec} ch ${pick[0]}/${pick[1]}`);
+	}
+	cfg.commit('cudy_wifi_boot');
+	note(`wi-fi on, country ${country}: ${join(', ', report)}`);
+}
+
+if (!access(src_dir))
+	note(`no 24.10 config in ${src_dir}: defaults`);
+migrate_network();
+migrate_dhcp();
+migrate_firewall();
+migrate_wifi();

@@ -1,0 +1,32 @@
+#!/bin/sh /etc/rc.common
+START=09
+
+boot_log() {
+	local log=/overlay/owrt25/boot.log t up rest
+	[ -d /overlay/owrt25 ] || return 0
+	[ -f "$log" ] && mv -f "$log" "$log.1"
+	for t in 60 120 300; do
+		read -r up rest < /proc/uptime
+		[ "${up%.*}" -lt "$t" ] && sleep $((t - ${up%.*}))
+		{
+			echo "=== +$t s ($(cat /proc/uptime))"
+			echo '--- ip -br addr'; ip -br addr
+			echo '--- ifstatus lan/wan'; ifstatus lan; ifstatus wan
+			echo '--- /tmp/cudy-wifi-boot'; cat /tmp/cudy-wifi-boot/phase /tmp/cudy-wifi-boot/boot.log 2>/dev/null
+			echo '--- dmesg'; dmesg
+			echo '--- logread'; logread
+		} >> "$log" 2>&1
+		sync
+	done
+}
+
+boot() {
+	( boot_log ) </dev/null >/dev/null 2>&1 &
+	[ -e /proc/bcm96764_wdt_kick_secs ] || return 0
+	if [ -f /etc/cudy-k612-keep ]; then
+		echo 0 > /proc/bcm96764_wdt_kick_secs
+	else
+		echo 900 > /proc/bcm96764_wdt_kick_secs
+		logger -t cudy-platform 'watchdog deadline 900 s after boot (touch /etc/cudy-k612-keep and reboot to clear it)'
+	fi
+}

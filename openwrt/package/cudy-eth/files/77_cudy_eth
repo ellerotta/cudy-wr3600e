@@ -1,0 +1,92 @@
+#!/bin/sh
+
+cudy_eth_dev=80340400.systemport
+cudy_eth_old=/sys/bus/platform/drivers/sysport6764
+
+cudy_eth_log() { echo "cudy-eth: $*" > /dev/kmsg 2>/dev/null; }
+
+cudy_eth_enabled() {
+	cudy_eth_mnt=/tmp/.cudy-eth-cfg
+	cudy_eth_vol=
+	cudy_eth_val=
+	for cudy_eth_v in /sys/class/ubi/ubi*_*; do
+		[ "$(cat "$cudy_eth_v/name" 2>/dev/null)" = cudy66_data ] || continue
+		cudy_eth_vol=/dev/${cudy_eth_v##*/}
+		break
+	done
+	if [ -n "$cudy_eth_vol" ] && mkdir -p "$cudy_eth_mnt" && mount -t ubifs -o ro "$cudy_eth_vol" "$cudy_eth_mnt" 2>/dev/null; then
+		cudy_eth_cfg=$cudy_eth_mnt/upper/etc/config
+		if [ -f "$cudy_eth_cfg/cudy_wifi" ]; then
+			cudy_eth_val=$(uci -q -c "$cudy_eth_cfg" get cudy_wifi.settings.cudy_eth)
+		elif [ -f "$cudy_eth_cfg/wifi66" ]; then
+			cudy_eth_val=$(uci -q -c "$cudy_eth_cfg" get wifi66.settings.sysport66)
+		else
+			cudy_eth_val=$(uci -q get cudy_wifi.settings.cudy_eth)
+		fi
+		umount "$cudy_eth_mnt" 2>/dev/null
+	else
+		cudy_eth_val=$(uci -q get cudy_wifi.settings.cudy_eth)
+	fi
+	rmdir "$cudy_eth_mnt" 2>/dev/null
+	[ "$cudy_eth_val" != 0 ]
+}
+
+cudy_eth_wait() {
+	cudy_eth_n=$1
+	shift
+	until "$@"; do
+		[ "$cudy_eth_n" -gt 0 ] || return 1
+		sleep 1
+		cudy_eth_n=$((cudy_eth_n - 1))
+	done
+}
+cudy_eth_unbound() { [ ! -e "/sys/bus/platform/devices/$cudy_eth_dev/driver" ]; }
+cudy_eth_netdev() { [ -e "/sys/class/net/$cudy_eth_if" ]; }
+cudy_eth_param() { cat "/sys/module/enet6764/parameters/$1" 2>/dev/null; }
+
+cudy_eth_swap() {
+	cudy_eth_ko=/lib/modules/$(uname -r)/cudy-eth.ko
+
+	[ -f "$cudy_eth_ko" ] && [ -e "$cudy_eth_old/$cudy_eth_dev" ] || return 0
+	cudy_eth_split=$(cudy_eth_param split)
+	cudy_eth_wan=$(cudy_eth_param wan_port)
+	cudy_eth_serdes=$(cudy_eth_param serdes_port)
+	case "$cudy_eth_split:$cudy_eth_wan:$cudy_eth_serdes" in
+	[01]:[0-9]:[0-9] | [01]:[0-9]:-1) ;;
+	*)
+		cudy_eth_log "enet6764 parameters unreadable (split '$cudy_eth_split' wan_port '$cudy_eth_wan' serdes_port '$cudy_eth_serdes'), staying on sysport6764"
+		return 0
+		;;
+	esac
+	cudy_eth_if=eth1
+	[ "$cudy_eth_split" = 1 ] || cudy_eth_if=eth0
+	if ! cudy_eth_enabled; then
+		cudy_eth_log "off (cudy_wifi.settings.cudy_eth=0), staying on sysport6764"
+		return 0
+	fi
+	echo "$cudy_eth_dev" > "$cudy_eth_old/unbind" &
+	if ! cudy_eth_wait 10 cudy_eth_unbound; then
+		cudy_eth_log "unbinding $cudy_eth_dev from sysport6764 did not finish in 10 s; wired network may be down"
+		return 0
+	fi
+	if insmod "$cudy_eth_ko" split="$cudy_eth_split" wan_port="$cudy_eth_wan" serdes_port="$cudy_eth_serdes" 2>/dev/null; then
+		if cudy_eth_wait 10 cudy_eth_netdev; then
+			cudy_eth_log "datapath on cudy-eth (split $cudy_eth_split, wan port $cudy_eth_wan; off switch: cudy_wifi.settings.cudy_eth=0)"
+			return 0
+		fi
+		cudy_eth_log "no $cudy_eth_if from cudy-eth after 10 s; back to sysport6764"
+		rmmod cudy_eth 2>/dev/null
+	else
+		cudy_eth_log "cudy-eth.ko did not load (see dmesg); back to sysport6764"
+	fi
+	cudy_eth_drv=$(readlink "/sys/bus/platform/devices/$cudy_eth_dev/driver" 2>/dev/null) &&
+		echo "$cudy_eth_dev" > "/sys/bus/platform/drivers/${cudy_eth_drv##*/}/unbind"
+	echo "$cudy_eth_dev" > "$cudy_eth_old/bind"
+	if cudy_eth_wait 10 cudy_eth_netdev; then
+		cudy_eth_log "sysport6764 is back"
+	else
+		cudy_eth_log "sysport6764 did not come back: no $cudy_eth_if"
+	fi
+}
+
+boot_hook_add preinit_main cudy_eth_swap

@@ -1,0 +1,76 @@
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
+index 18e66ec..e632c1a 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
++++ b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
+@@ -196,7 +196,7 @@ wifi_security_config "$security_5g" "$key_5g" >/dev/null || {
+ 	exit 1
+ }
+ kernel=$(uname -r)
+-case "$kernel" in 6.6.144|6.12.112) ;; *) exit 1 ;; esac
++case "$kernel" in 6.6.144|6.12.112|6.12.123) ;; *) exit 1 ;; esac
+ test ! -d /sys/module/wl
+ test ! -d /sys/module/bcm_shim
+ test ! -e /tmp/cudy-ap-2g.pid
+@@ -212,7 +212,7 @@ if [ ! -f /etc/cudy-public-release ]; then
+ 	echo "$((${now%.*} + 300))" > /proc/bcm96764_wdt_kick_secs
+ fi
+ phase 'Checking native compatibility'
+-if [ "$kernel" = 6.12.112 ]; then
++if [ "${kernel%.*}" = 6.12 ]; then
+ 	test "$(cat /sys/class/mtd/mtd3/name)" = image
+ 	case "$(cat /etc/cudy-storage-mode)" in
+ 	read-only-ubi)
+@@ -513,7 +513,7 @@ EOF
+ 		printf 'ieee80211n=0\n'
+ 	} >> "/tmp/cudy-ap-$band.conf"
+ 	debug=
+-	if [ "$kernel" = 6.12.112 ] && [ ! -f /etc/cudy-public-release ]; then
++	if [ "${kernel%.*}" = 6.12 ] && [ ! -f /etc/cudy-public-release ]; then
+ 		debug=-d
+ 	fi
+ 	hostapd -s ${debug:+"$debug"} -B -P "/tmp/cudy-ap-$band.pid" "/tmp/cudy-ap-$band.conf"
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage b/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
+index 112c003..f8fef46 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
++++ b/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
+@@ -58,19 +58,19 @@ status)
+ selftest)
+ 	kernel=$(uname -r)
+ 	case "$kernel" in
+-	6.6.144|6.12.112) ;;
++	6.6.144|6.12.112|6.12.123) ;;
+ 	*) echo 'Wi-Fi self-tests require the matching WR3600 kernel.' >&2; exit 1 ;;
+ 	esac
+ 	[ ! -d /sys/module/wl ] || { echo 'Run the shim test before loading vendor Wi-Fi'; exit 1; }
+ 	[ ! -d /sys/module/bcm_shim ] || { echo 'Shim already loaded; self-tests require a fresh RAM boot'; exit 1; }
+ 	check_cpu_attributes
+-	if [ -f /etc/cudy-public-release ] || [ "$kernel" = 6.12.112 ]; then
++	if [ -f /etc/cudy-public-release ] || [ "${kernel%.*}" = 6.12 ]; then
+ 		umask 077
+ 		device=/tmp/cudy-device
+ 		mkdir -p "$device"
+ 		chmod 0700 "$device"
+ 		volume=/sys/class/ubi/ubi0_17
+-		if [ "$kernel" = 6.12.112 ] && ! grep -qx private-overlay /etc/cudy-storage-mode &&
++		if [ "${kernel%.*}" = 6.12 ] && ! grep -qx private-overlay /etc/cudy-storage-mode &&
+ 		   [ "$(cat /sys/class/ubi/ubi0/ro_mode 2>/dev/null)" != 1 ]; then
+ 			echo 'Attach the image UBI partition read-only before the Wi-Fi self-test.' >&2
+ 			exit 1
+@@ -103,7 +103,7 @@ selftest)
+ 			[ "$ET0_MAC" != "$WL1_MAC" ] || exit 1
+ 		[ "${#calibration_hash}" = 64 ] &&
+ 			[ "$(sha256sum "$device/board.nvm" | cut -d ' ' -f1)" = "$calibration_hash" ] || exit 1
+-		if [ "$kernel" = 6.12.112 ]; then
++		if [ "${kernel%.*}" = 6.12 ]; then
+ 			mkdir -p /lib/firmware/cudy
+ 			cp "$device/board.nvm" /lib/firmware/cudy/board.nvm
+ 		fi
+@@ -111,7 +111,7 @@ selftest)
+ 		. /etc/cudy-wifi-board
+ 	fi
+ 	: "${ET0_MAC:?Missing factory identity}" "${WL0_MAC:?Missing factory identity}" "${WL1_MAC:?Missing factory identity}"
+-	if [ "$kernel" = 6.12.112 ]; then
++	if [ "${kernel%.*}" = 6.12 ]; then
+ 		modprobe cfg80211
+ 	else
+ 		load sha256_generic

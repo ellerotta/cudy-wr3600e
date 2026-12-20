@@ -1,0 +1,22 @@
+--- a/include/linux/pci.h
++++ b/include/linux/pci.h
+@@ -355,8 +355,6 @@ struct pci_dev {
+ 	struct pci_slot	*slot;		/* Physical slot this device is in */
+ 
+ 	unsigned int	devfn;		/* Encoded device & function index */
+-	/* Bridge secondary bus number at FW/OS handoff */
+-	unsigned char	fw_sec_busnr;
+ 	unsigned short	vendor;
+ 	unsigned short	device;
+ 	unsigned short	subsystem_vendor;
+@@ -364,6 +362,10 @@ struct pci_dev {
+ 	unsigned int	class;		/* 3 bytes: (base,sub,prog-if) */
+ 	u8		revision;	/* PCI revision, low byte of class word */
+ 	u8		hdr_type;	/* PCI header type (`multi' flag masked out) */
++	/* Bridge secondary bus number at FW/OS handoff (bcm6764: here, in the
++	 * hole before devcap, so that vendor..class keep their 6.12.112 offsets,
++	 * which the patched vendor wl/hnd blobs read directly) */
++	unsigned char	fw_sec_busnr;
+ #ifdef CONFIG_PCIEAER
+ 	u16		aer_cap;	/* AER capability offset */
+ 	struct aer_stats *aer_stats;	/* AER stats for this device */
