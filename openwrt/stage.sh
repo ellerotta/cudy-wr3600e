@@ -71,8 +71,8 @@ version=$VER
 openwrt=25.12.6
 kernel=$KVER
 target=bcm6764/generic
-boards=R82
-wired=WR3600E/R82: eth0 = eth1 VLAN 2 (switch port 3), eth1 LAN1-3 (cudy-eth, cudy-e-wan)
+boards=R77 R69 R82
+wired=WR3600/R77: eth0 WAN (gphy, sf2 port 0), eth1 LAN; WR3600H/R69: eth0 WAN (2.5G cascade, sf2 port 6, cudy-h-wan), eth1 LAN; WR3600E/R82: eth0 = eth1 VLAN 2 (switch port 3), eth1 LAN1-3 (cudy-e-wan); all on cudy-eth
 wifi=stock wl.ko (Broadcom 4.19 blob) via bcm_shim, kmod-cudy-wifi-vendor
 source=https://github.com/ellerotta/cudy-wr3600e
 EOF
