@@ -48,6 +48,8 @@ done
 EOF
 OWRT_WORK=$O RAM_PROFILE=wifi RAM_STORAGE=read-only-ubi RAM_KERNEL_SERIES=6.12 RAM_WIFI_DRIVER=1 CUDY_INSTALLED=1 \
 	bash "$TP/tools/stage_openwrt_target.sh" > "$L/stage-owrt25.log" 2>&1 || { tail -n 20 "$L/stage-owrt25.log"; die "the 25.12 port's staging failed"; }
+rm -r "$T/config-6.6" "$T/patches-6.6" "$P/luci-app-zapret-manager"
+rm "$T/base-files/etc/init.d/cudy-ssh-handoff" "$T/base-files/etc/uci-defaults/05-cudy-doh" "$T/base-files/etc/uci-defaults/zz-cudy-storage-ro"
 
 cp /src/dts/fdt_96764SV1-612-R82.dts "$T/files/arch/arm/boot/dts/broadcom/bcm96764-cudy.dts"
 cat "$S/kernel/config-$KVER" >> "$T/config-6.12"
