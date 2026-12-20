@@ -105,7 +105,10 @@ root_ubiblock() {
 	done
 }
 ROOTDEV=$(cat /tmp/.cudy-rootdev 2>/dev/null)
-[ -n "$ROOTDEV" ] || ROOTDEV=$(root_ubiblock)
+case "$ROOTDEV" in
+*ubiblock0_4 | *ubiblock0_6) ;;
+*) ROOTDEV=$(root_ubiblock) ;;
+esac
 case "$ROOTDEV" in
 *ubiblock0_4) RUN=1 ;;
 *ubiblock0_6) RUN=2 ;;
