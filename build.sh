@@ -104,6 +104,12 @@ fetch() {
 		echo "ok  $f"
 	done
 	clone openwrt "$OPENWRT_URL" "$OPENWRT_COMMIT" "$OPENWRT_TAG"
+	mkdir -p dl/openwrt
+	if [ ! -L openwrt/dl ]; then
+		[ ! -d openwrt/dl ] || mv openwrt/dl/* dl/openwrt/ 2>/dev/null || true
+		rm -rf openwrt/dl
+		ln -s ../dl/openwrt openwrt/dl
+	fi
 	clone owrt25 "$TP_URL" "$TP_COMMIT"
 	clone port "$PORT_URL" "$PORT_COMMIT"
 	echo "ok  openwrt $OPENWRT_COMMIT, owrt25 $TP_COMMIT, port $PORT_COMMIT"

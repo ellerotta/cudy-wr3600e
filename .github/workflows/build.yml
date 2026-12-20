@@ -79,7 +79,6 @@ jobs:
         with:
           path: |
             work/dl
-            work/openwrt/dl
           key: dl-${{ runner.os }}-${{ hashFiles('build.sh', 'openwrt/stage.sh') }}
           restore-keys: dl-${{ runner.os }}-
       - name: Version
