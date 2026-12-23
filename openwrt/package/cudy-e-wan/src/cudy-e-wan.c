@@ -30,8 +30,10 @@
  * sf2_mdio_read()/sf2_mdio_write() exported by enet6764.ko.
  *
  * The module is loaded once, early in preinit, after extsw6764 has brought the
- * switch up (initramfs). It only writes switch registers; it exports nothing
- * and keeps no state, so unloading it changes nothing.
+ * switch up. extsw6764 keeps the WAN jack's PHY powered down until this module
+ * has the WAN in its own VLAN and calls extsw6764_wan_up(). Beyond that it only
+ * writes switch registers; it exports nothing and keeps no state, so unloading
+ * it changes nothing.
  */
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -42,6 +44,7 @@
 
 extern int sf2_mdio_read(int phy_addr, int reg);
 extern int sf2_mdio_write(int phy_addr, int reg, u16 val);
+extern void extsw6764_wan_up(void);
 
 /* pseudo-PHY (bcm_ethsw_ext.c, same as extsw6764.c) */
 #define PSEUDO_PHY_ADDR		0x1e
@@ -336,11 +339,12 @@ static int __init cudy_e_wan_init(void)
 
 	pr_info(DRV ": WAN = switch port %d (VID %d tagged on the uplink), LAN = mask 0x%x (VID %d untagged)\n",
 		wan_port, wan_vid, lan_mask, lan_vid);
+	extsw6764_wan_up();
 	return 0;
 
 fail:
-	/* The port-based fence (step 1) stays if it was written: WAN and LAN
-	 * remain separated, the WAN simply has no path to the CPU. */
+	/* extsw6764's port-based fence stays and the WAN PHY stays down: WAN and
+	 * LAN remain separated, the WAN simply has no link. */
 	pr_err(DRV ": programming failed (%d); WAN jack isolated, no WAN\n", ret);
 	return ret;
 }

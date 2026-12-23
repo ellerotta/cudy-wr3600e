@@ -3,9 +3,8 @@
 # BCM53134; jack "WAN" is switch port 3, LAN1-3 are ports 0-2. The SoC GPHY
 # port that is the WAN on the WR3600 (R77) is not wired on this board.
 #
-# Runs early in preinit so the window in which the switch still forwards
-# between all ports (extsw6764 opens it any-to-any in the initramfs) is a few
-# seconds of boot, before any service is up.
+# extsw6764 keeps the WAN jack apart from the LAN jacks and without a link
+# until cudy-e-wan.ko has put it into its own VLAN.
 
 cudy_e_wan_log() { echo "cudy-e-wan: $*" > /dev/kmsg 2>/dev/null; }
 
