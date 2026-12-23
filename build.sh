@@ -23,6 +23,8 @@
 # default from scripts/release.sh version), PODMAN_STORAGE (podman --root and
 # --runroot under this directory instead of the user default), HZ (kernel
 # timer frequency: 100, 250, 300 or 1000, default 1000 as tested),
+# B43_URL (git repository of the open wi-fi driver, a local directory or an url;
+# without it the image has the vendor driver only),
 # APK_SIGNING_KEY_FILE (prime256v1 private key in PEM for OpenWrt's package
 # signing; without it OpenWrt makes a new one per work tree, and its public
 # half in /etc/apk/keys differs between work trees).
@@ -42,6 +44,7 @@ TP_URL=https://github.com/gfreenan755/cudy-wr3600-openwrt25
 TP_COMMIT=42abc5a85fceca3b9204e85600303cc2a1399a9d
 PORT_URL=https://github.com/nomorecoolnicknames/cudy-wr3600-openwrt
 PORT_COMMIT=5f6668f84f6ab0e57275cb6283a896a7880979fc
+B43_COMMIT=57b133dcfa763d37b306dd6e62fe2bc7c7afe0e6
 REL_URL=$PORT_URL/releases/download/v2026-11-24-pre
 WIFI_REL_URL=$PORT_URL/releases/download/v2026-09-17
 MERLIN_COMMIT=20f8e49dde8953d0de96bc0301fe5cded77f6624
@@ -86,8 +89,14 @@ in_container() {
 		[ -f "$APK_SIGNING_KEY_FILE" ] || die "APK_SIGNING_KEY_FILE $APK_SIGNING_KEY_FILE does not exist"
 		key=(-v "$(realpath "$APK_SIGNING_KEY_FILE"):/run/apk-signing-key.pem:ro,Z" -e APK_KEY=/run/apk-signing-key.pem)
 	fi
+	local b43=()
+	if [ -d "${B43_URL:-}" ]; then
+		b43=(-v "$(realpath "$B43_URL"):/run/b43-next:ro,Z" -e B43_URL=/run/b43-next)
+	elif [ -n "${B43_URL:-}" ]; then
+		b43=(-e B43_URL="$B43_URL")
+	fi
 	podman_ run --rm --userns=keep-id --user "$(id -u):$(id -g)" --hostname wr3600e-build \
-		-v "$HERE:/src:ro,Z" -v "$WORK:/work:Z" -w /work "${key[@]}" \
+		-v "$HERE:/src:ro,Z" -v "$WORK:/work:Z" -w /work "${key[@]}" "${b43[@]}" \
 		-e HOME=/work/home -e JOBS="$JOBS" -e VER="$VER" -e HZ="${HZ:-1000}" -e CUDY_BUILD_CONTAINER=1 \
 		"$IMAGE" bash /src/build.sh "$@"
 }
@@ -101,6 +110,7 @@ clone() { # dir url commit [tag]
 			git clone -q "$2" "$1"
 		fi
 	fi
+	git -C "$1" cat-file -e "$3^{commit}" 2>/dev/null || git -C "$1" fetch -q origin
 	git -C "$1" -c advice.detachedHead=false checkout -q "$3"
 	[ "$(git -C "$1" rev-parse HEAD)" = "$3" ] || die "$1 is not at $3"
 }
@@ -127,11 +137,16 @@ fetch() {
 	clone owrt25 "$TP_URL" "$TP_COMMIT"
 	clone port "$PORT_URL" "$PORT_COMMIT"
 	echo "ok  openwrt $OPENWRT_COMMIT, owrt25 $TP_COMMIT, port $PORT_COMMIT"
+	if [ -n "${B43_URL:-}" ]; then
+		clone b43-next "$B43_URL" "$B43_COMMIT"
+		echo "ok  b43-next $B43_COMMIT"
+	fi
 }
 
 prepare() {
 	say "stage the R82 target into /work/openwrt"
 	KVER=$KVER KSHA=$KSHA VER=$VER HZ=$HZ OPENWRT_COMMIT=$OPENWRT_COMMIT TP_COMMIT=$TP_COMMIT PORT_COMMIT=$PORT_COMMIT \
+		B43_COMMIT="${B43_URL:+$B43_COMMIT}" \
 		bash /src/openwrt/stage.sh
 }
 

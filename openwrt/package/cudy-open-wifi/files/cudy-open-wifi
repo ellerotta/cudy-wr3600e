@@ -1,0 +1,239 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# start the open driver of the bcm6764 radios instead of the vendor one when
+# cudy_wifi_boot.main.driver is "open"; openwrt's netifd runs the access points
+#
+#   claim   take the radios for this boot; 1 = they are the vendor driver's
+#   run     load the driver, wait for the access points, keep an eye on them
+#   leave   from a clean shutdown
+#   status
+#
+# a start is on trial until the access points were up for HOLD seconds. $mark is
+# on flash from before the first module until then: a boot that finds it hung,
+# crashed or lost power, and goes to the vendor driver. every failure sets the
+# switch back to "stock", so the open driver is never tried twice by itself
+#
+# cudy_wifi_boot.main.open_radios: "5g 2g" without the option, or one of them
+set -u
+state=/tmp/cudy-open-wifi
+mark=/etc/cudy-open-wifi.trying
+logs=/overlay/owrt25
+wdt=/proc/bcm96764_wdt_kick_secs
+AP_WAIT=180
+HOLD=120
+bands=$(uci -q get cudy_wifi_boot.main.open_radios || echo '5g 2g')
+
+say() {
+	logger -t cudy-open-wifi "$*"
+	echo "cudy-open-wifi: $*" > /dev/kmsg
+}
+
+uptime_s() {
+	local up rest
+	read -r up rest < /proc/uptime
+	echo "${up%.*}"
+}
+
+# the hardware watchdog resets the router this many seconds from now
+deadline() {
+	[ ! -e "$wdt" ] || echo $(($(uptime_s) + $1)) > "$wdt"
+}
+
+# as cudy-wifi-boot leaves it: off, but for a trial boot of the firmware
+deadline_off() {
+	local end
+	[ -e "$wdt" ] || return 0
+	if [ -f /tmp/cudy-trial ] && [ ! -f /etc/cudy-keep ]; then
+		end=$(($(uptime_s) + 600))
+		[ "$end" -ge 900 ] || end=900
+		echo "$end" > "$wdt"
+	else
+		echo 0 > "$wdt"
+	fi
+}
+
+to_stock() {
+	say "$*; cudy_wifi_boot.main.driver is stock again"
+	uci -q set cudy_wifi_boot.main.driver=stock
+	uci -q commit cudy_wifi_boot
+	rm -f "$mark"
+	[ ! -d "$logs" ] || echo "$(date '+%F %T') $*" >> "$logs/open-wifi.log"
+	sync
+}
+
+# the radios are in no known state for the vendor driver: only a reset helps
+fail() {
+	touch "$state/failed"
+	[ ! -d "$logs" ] || { dmesg; logread; } 2>/dev/null | gzip > "$logs/open-wifi-fail.log.gz"
+	to_stock "failed: $*"
+	reboot
+	exit 0
+}
+
+node() {
+	case "$1" in
+	5g) echo 90000000.vpcie ;;
+	2g) echo 98000000.vpcie ;;
+	esac
+}
+
+# the path netifd finds a radio by
+set_path() {
+	local band="$1" phy dev
+	for phy in /sys/class/ieee80211/*; do
+		dev=$(readlink -f "$phy/device") || continue
+		case "$dev" in
+		*/"$(node "$band")"/*) ;;
+		*) continue ;;
+		esac
+		dev=${dev#/sys/devices/}
+		[ "$(uci -q get "wireless.open$band.path")" = "$dev" ] ||
+			uci -q set "wireless.open$band.path=$dev"
+		return
+	done
+	return 1
+}
+
+load() {
+	local module="$1"
+	shift
+	[ -d "/sys/module/$(echo "$module" | tr - _)" ] ||
+		insmod "/lib/modules/$(uname -r)/$module.ko" "$@"
+}
+
+claim() {
+	local band dev
+	[ "$(uci -q get cudy_wifi_boot.main.enabled)" = 1 ] &&
+		[ "$(uci -q get cudy_wifi_boot.main.driver)" = open ] || return 1
+	[ ! -d "$state" ] || return 1
+	if [ -e "$mark" ]; then
+		to_stock "the start of $(cat "$mark") did not come to its end"
+		return 1
+	fi
+	# the i/q calibration in the driver is a WR3600E's
+	if ! grep -qx 'cudy,wr3600e-v1' /tmp/sysinfo/board_name; then
+		to_stock 'not a WR3600E'
+		return 1
+	fi
+	case "$bands" in
+	'5g 2g'|5g|2g) ;;
+	*)
+		to_stock 'open_radios is not "5g 2g", "5g" or "2g"'
+		return 1
+		;;
+	esac
+	for band in $bands; do
+		dev=/sys/bus/platform/devices/$(node "$band")
+		if [ ! -e "$dev" ] || [ -e "$dev/driver" ]; then
+			to_stock "$(node "$band") is missing or taken"
+			return 1
+		fi
+	done
+	mkdir "$state"
+	if ! date '+%F %T' > "$mark"; then
+		to_stock 'no flash for the start mark'
+		rmdir "$state"
+		return 1
+	fi
+	sync
+	deadline 300
+}
+
+run() {
+	local identity band mac_5g mac_2g mask=0
+	# also places cudy/board.nvm: the driver's tx power tables are made from it
+	identity=$(cudy-wifi-stage identity | tail -n 1)
+	mac_5g=${identity% *}
+	mac_2g=${identity#* }
+	[ -n "$identity" ] && [ -s /lib/firmware/cudy/board.nvm ] || fail 'no board identity'
+	for band in $bands; do
+		case "$band" in
+		5g) mask=$((mask | 1)) ;;
+		2g) mask=$((mask | 2)) ;;
+		esac
+	done
+	say "loading for $bands, 5 GHz $mac_5g, 2.4 GHz $mac_2g"
+
+	[ -e /etc/config/wireless ] || (umask 077; : > /etc/config/wireless)
+	/usr/libexec/cudy-open-wifi-config "$mac_5g" "$mac_2g" || fail 'no wireless configuration'
+	[ -d /sys/module/cfg80211 ] || modprobe cfg80211 || fail cfg80211
+	load cmac || fail cmac
+	load mac80211 || fail mac80211
+	load cudy-wlan-setup "units=$mask" || fail cudy-wlan-setup
+	load b43-next ax_tx=1 "buses=$mask" "ax_mac=$mac_5g,$mac_2g" || fail b43-next
+	for band in $bands; do
+		set_path "$band" || fail "no $band radio"
+	done
+	uci -q commit wireless
+	say 'radios found'
+	# netifd gave up on them at its own start
+	wifi up
+	watch
+}
+
+# every access point that netifd should have is up
+aps_up() {
+	local status band section ifname up
+	status=$(ubus call network.wireless status 2>/dev/null) || return 1
+	for band in $bands; do
+		[ "$(uci -q get "wireless.open$band.disabled")" != 1 ] || continue
+		up=$(echo "$status" | jsonfilter -e "@.open$band.up") && [ -n "$up" ] || return 1
+		# a radio without an enabled network stays down
+		section=$(echo "$status" | jsonfilter -e "@.open$band.interfaces[@.config.mode='ap'].section")
+		[ -n "$section" ] || continue
+		[ "$up" = true ] || return 1
+		for section in $section; do
+			ifname=$(echo "$status" | jsonfilter -e "@.open$band.interfaces[@.section='$section'].ifname")
+			[ -n "$ifname" ] || return 1
+			[ "$(ubus call "hostapd.$ifname" get_status 2>/dev/null | jsonfilter -e '@.status')" = ENABLED ] || return 1
+		done
+	done
+}
+
+watch() {
+	local end
+	end=$(($(uptime_s) + AP_WAIT))
+	until aps_up; do
+		[ "$(uptime_s)" -lt "$end" ] || fail "no access points in $AP_WAIT s"
+		sleep 2
+	done
+	touch "$state/up"
+	say 'the access points are up'
+	deadline $((HOLD + 120))
+	end=$(($(uptime_s) + HOLD))
+	while [ "$(uptime_s)" -lt "$end" ]; do
+		sleep 10
+		# a change of the settings takes the access points down for a moment
+		aps_up || sleep 30
+		aps_up || fail "an access point was lost in its first $HOLD s"
+	done
+	rm -f "$mark"
+	sync
+	touch "$state/ready"
+	deadline_off
+	say 'started; the driver stays for the next boots'
+}
+
+case "${1:-status}" in
+claim) claim ;;
+run) run ;;
+leave)
+	# a reboot by hand is no failure of a driver whose access points came up
+	[ ! -e "$state/up" ] || rm -f "$mark"
+	;;
+status)
+	if [ -e "$state/ready" ]; then
+		echo 'open driver: started'
+	elif [ -e "$state/failed" ]; then
+		echo "open driver: failed, see $logs/open-wifi-fail.log.gz"
+	elif [ -d "$state" ]; then
+		echo 'open driver: on trial'
+	else
+		echo 'vendor driver'
+	fi
+	;;
+*)
+	echo 'Usage: cudy-open-wifi claim|run|leave|status' >&2
+	exit 2
+	;;
+esac

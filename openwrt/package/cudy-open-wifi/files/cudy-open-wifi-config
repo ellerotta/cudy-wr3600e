@@ -1,0 +1,97 @@
+#!/usr/bin/ucode -S
+// /etc/config/wireless for the open driver: the radios open5g and open2g, taken
+// over once from cudy_wifi_boot and the user's own after that
+// usage: cudy-open-wifi-config <5 ghz mac> <2.4 ghz mac> [<config dir>]
+// no secret is ever printed
+
+import * as uci from 'uci';
+
+const macs = { '5g': ARGV[0], '2g': ARGV[1] };
+const cfg = uci.cursor(ARGV[2] ?? '/etc/config');
+const boot = cfg.get_all('cudy_wifi_boot', 'main') ?? {};
+
+function unhex(h) {
+	let s = '';
+	for (let i = 0; i < length(h); i += 2)
+		s += chr(hex(substr(h, i, 2)));
+	return s;
+}
+
+// the driver has no radar detection
+function channel(band) {
+	let ch = +(boot[`channel_${band}`] ?? 0);
+	if (band == '2g')
+		return ch || 1;
+	return ch >= 36 && ch <= 48 || ch >= 149 ? ch : 36;
+}
+
+function htmode(band) {
+	let mode = boot[`ap_mode_${band}`] ?? 'auto';
+	let width = +((band == '5g' ? boot.wide_width_5g : null) ?? boot[`width_${band}`] ?? 20);
+	// the open driver has not run wider; 165 has no neighbour to pair with
+	let widest = band == '2g' || channel(band) == 165 ? 20 : 80;
+	if (width > widest)
+		width = widest;
+	if (mode == 'legacy')
+		return 'NOHT';
+	if (mode == '11n')
+		return `HT${width > 40 ? 40 : width}`;
+	return `${mode == '11ac' ? 'VHT' : 'HE'}${width}`;
+}
+
+const encryptions = { open: 'none', wpa: 'psk', wpa2: 'psk2', wpa3: 'sae', wpa2wpa3: 'sae-mixed' };
+
+function add(band) {
+	let radio = `open${band}`, ap = `${radio}_ap`;
+	let security = boot[`security_${band}`] ?? 'wpa2';
+	let key = security == 'wpa' || security == 'wpa2' ? boot[`psk_${band}`] :
+		security == 'open' ? null : unhex(boot[`sae_password_hex_${band}`] ?? '');
+	let ssid = unhex(boot[`ssid2_${band}`] ?? '');
+
+	if (!length(ssid) || !encryptions[security] || (security != 'open' && !length(key))) {
+		warn(`cudy-open-wifi-config: no usable ${band} profile in cudy_wifi_boot\n`);
+		return false;
+	}
+
+	cfg.set('wireless', radio, 'wifi-device');
+	cfg.set('wireless', radio, 'type', 'mac80211');
+	cfg.set('wireless', radio, 'band', band);
+	cfg.set('wireless', radio, 'channel', `${channel(band)}`);
+	cfg.set('wireless', radio, 'htmode', htmode(band));
+	cfg.set('wireless', radio, 'country', boot.country ?? 'RU');
+	cfg.set('wireless', radio, 'txpower', boot[`tx_power_${band}`] ?? '10');
+
+	cfg.set('wireless', ap, 'wifi-iface');
+	cfg.set('wireless', ap, 'device', radio);
+	cfg.set('wireless', ap, 'network', 'lan');
+	cfg.set('wireless', ap, 'mode', 'ap');
+	// the vendor driver's names: the leds go by them
+	cfg.set('wireless', ap, 'ifname', band == '5g' ? 'wl0' : 'wl1');
+	cfg.set('wireless', ap, 'ssid', ssid);
+	cfg.set('wireless', ap, 'encryption', encryptions[security]);
+	if (key != null)
+		cfg.set('wireless', ap, 'key', key);
+	if (boot[`hidden_${band}`] == '1')
+		cfg.set('wireless', ap, 'hidden', '1');
+	if (boot[`isolate_${band}`] == '1')
+		cfg.set('wireless', ap, 'isolate', '1');
+	if (+(boot[`max_clients_${band}`] ?? 0) > 0)
+		cfg.set('wireless', ap, 'maxassoc', boot[`max_clients_${band}`]);
+	return true;
+}
+
+let ok = true;
+for (let band in [ '5g', '2g' ]) {
+	let radio = `open${band}`;
+	if (cfg.get('wireless', radio) != 'wifi-device' && !add(band)) {
+		ok = false;
+		continue;
+	}
+	// known by its address, "wifi config" adds no second section for a radio
+	if (cfg.get('wireless', radio, 'macaddr') != macs[band])
+		cfg.set('wireless', radio, 'macaddr', macs[band]);
+}
+if (!ok)
+	exit(1);
+if (length(cfg.changes('wireless')))
+	cfg.commit('wireless');

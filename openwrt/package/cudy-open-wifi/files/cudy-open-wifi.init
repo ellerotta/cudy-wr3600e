@@ -1,0 +1,20 @@
+#!/bin/sh /etc/rc.common
+# after the wired network, before cudy-wifi-boot: that one leaves the radios
+# alone once "claim" took them
+# shellcheck disable=SC2034
+START=98
+STOP=01
+
+boot() {
+	/usr/sbin/cudy-open-wifi claim || return 0
+	/usr/sbin/cudy-open-wifi run < /dev/null > /dev/null 2>&1 &
+}
+
+start() {
+	echo 'the wi-fi driver is chosen at boot: uci set cudy_wifi_boot.main.driver=open|stock, uci commit, reboot' >&2
+	return 1
+}
+
+stop() {
+	/usr/sbin/cudy-open-wifi leave
+}

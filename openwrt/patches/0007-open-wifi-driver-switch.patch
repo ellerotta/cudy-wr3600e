@@ -1,0 +1,145 @@
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
+index 468b177..e971726 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
++++ b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy-wifi-boot
+@@ -38,6 +38,8 @@ status)
+ 	elif [ -d "$state" ]; then
+ 		printf 'Wi-Fi startup phase: '
+ 		cat "$state/phase" 2>/dev/null || true
++	elif [ -d /tmp/cudy-open-wifi ]; then
++		cudy-open-wifi status
+ 	else
+ 		echo 'Boot-only Wi-Fi has not started.'
+ 		exit 1
+@@ -65,6 +67,8 @@ start) ;;
+ esac
+ 
+ [ "$(uci -q get cudy_wifi_boot.main.enabled || true)" = 1 ] || exit 0
++# cudy_wifi_boot.main.driver is "open": the radios are the open driver's
++[ ! -d /tmp/cudy-open-wifi ] || exit 0
+ [ ! -f "$state/ready" ] || { echo 'Wi-Fi already started; reboot for configuration changes.'; exit 0; }
+ umask 077
+ mkdir "$state" || { echo 'Wi-Fi startup already attempted this boot; inspect its log.' >&2; exit 1; }
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy_wifi_boot b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy_wifi_boot
+index 8f34550..e2b85b1 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy_wifi_boot
++++ b/kernel/independent/openwrt/package/cudy-wifi-boot/files/cudy_wifi_boot
+@@ -1,5 +1,6 @@
+ config boot 'main'
+ 	option enabled '0'
++	option driver 'stock'
+ 	option country 'RU'
+ 	option width_2g '20'
+ 	option width_5g '40'
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage b/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
+index d73e8ad..97e0b78 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
++++ b/kernel/independent/openwrt/package/cudy-wifi-compat/files/cudy-wifi-stage
+@@ -69,6 +69,27 @@ factory_identity() {
+ 	cp "$device/board.nvm" /lib/firmware/cudy/board.nvm
+ }
+ 
++# the addresses, and the board's nvm where request_firmware finds it
++board_identity() {
++	board=$(cat /tmp/sysinfo/board_name)
++	case "$board" in
++	cudy,wr3600-v1 | cudy,wr3600h-v1 | cudy,wr3600e-v1) ;;
++	*) exit 1 ;;
++	esac
++	if [ "$board" = cudy,wr3600-v1 ] && factory_identity; then
++		echo 'Wi-Fi identity: factory calibration volume cudy_device'
++	else
++		ET0_MAC=$(cat /sys/class/net/eth1/address)
++		WL0_MAC=$(mac_add "$ET0_MAC" 2)
++		WL1_MAC=$(mac_add "$ET0_MAC" 3)
++		for mac in "$ET0_MAC" "$WL0_MAC" "$WL1_MAC"; do
++			mac_ok "$mac" || exit 1
++		done
++		mkdir -p /lib/firmware/cudy
++		cp /usr/share/cudy-wifi/r82-board.nvm /lib/firmware/cudy/board.nvm
++	fi
++}
++
+ check_cpu_attributes() {
+ 	[ ! -d /sys/module/h30_rx_snapshot ] || { echo 'RX diagnostic already loaded; save logs'; exit 1; }
+ 	load h30_rx_snapshot cpu_only=1
+@@ -97,6 +118,12 @@ status)
+ 	ip -br link
+ 	iw dev
+ 	;;
++identity)
++	# for the open driver: no shim, the last line is the 5 GHz and 2.4 GHz address
++	grep -qx r82-cudy66-data /etc/cudy-storage-mode
++	board_identity
++	echo "$WL0_MAC $WL1_MAC"
++	;;
+ selftest)
+ 	kernel=$(uname -r)
+ 	case "$kernel" in
+@@ -107,23 +134,7 @@ selftest)
+ 	[ ! -d /sys/module/bcm_shim ] || { echo 'Shim already loaded; self-tests require a fresh RAM boot'; exit 1; }
+ 	check_cpu_attributes
+ 	if grep -qx r82-cudy66-data /etc/cudy-storage-mode 2>/dev/null; then
+-		board=$(cat /tmp/sysinfo/board_name)
+-		case "$board" in
+-		cudy,wr3600-v1 | cudy,wr3600h-v1 | cudy,wr3600e-v1) ;;
+-		*) exit 1 ;;
+-		esac
+-		if [ "$board" = cudy,wr3600-v1 ] && factory_identity; then
+-			echo 'Wi-Fi identity: factory calibration volume cudy_device'
+-		else
+-			ET0_MAC=$(cat /sys/class/net/eth1/address)
+-			WL0_MAC=$(mac_add "$ET0_MAC" 2)
+-			WL1_MAC=$(mac_add "$ET0_MAC" 3)
+-			for mac in "$ET0_MAC" "$WL0_MAC" "$WL1_MAC"; do
+-				mac_ok "$mac" || exit 1
+-			done
+-			mkdir -p /lib/firmware/cudy
+-			cp /usr/share/cudy-wifi/r82-board.nvm /lib/firmware/cudy/board.nvm
+-		fi
++		board_identity
+ 	elif [ -f /etc/cudy-public-release ] || [ "${kernel%.*}" = 6.12 ]; then
+ 		umask 077
+ 		device=/tmp/cudy-device
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-settings/files/menu.json b/kernel/independent/openwrt/package/cudy-wifi-settings/files/menu.json
+index aa6ae96..b279f63 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-settings/files/menu.json
++++ b/kernel/independent/openwrt/package/cudy-wifi-settings/files/menu.json
+@@ -3,6 +3,6 @@
+     "title": "Wi-Fi",
+     "order": 17,
+     "action": { "type": "view", "path": "network/cudy_wifi_settings_v8" },
+-    "depends": { "acl": ["luci-cudy-wifi-settings"] }
++    "depends": { "acl": ["luci-cudy-wifi-settings"], "fs": { "/tmp/cudy-open-wifi": "absent" } }
+   }
+ }
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+index 9ac0cca..f262e95 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
++++ b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+@@ -63,6 +63,7 @@ struct profile {
+ 	char revision[65], country[3];
+ 	int shutdown_5g_first;
+ 	bool shared_credentials;
++	bool open_driver;
+ };
+ 
+ static void option_key(char key[32], const char *name, int band)
+@@ -270,6 +271,8 @@ static bool load_profile(struct profile *p)
+ 		const char *shutdown = uci_lookup_option_string(ctx, main, "shutdown_5g_first");
+ 		const char *shared = uci_lookup_option_string(ctx, main, "shared_credentials");
+ 		p->shared_credentials = shared && !strcmp(shared, "1");
++		const char *driver = uci_lookup_option_string(ctx, main, "driver");
++		p->open_driver = driver && !strcmp(driver, "open");
+ 		p->shutdown_5g_first = 1;
+ 		unconfigured = enabled && !strcmp(enabled, "0") && !access(INITIAL_SETUP, F_OK);
+ 		good = enabled && (!strcmp(enabled, "1") || unconfigured) &&
+@@ -653,6 +656,8 @@ static bool atomic_save(const struct profile *p)
+ 	bool ok = !fchmod(fd, 0600) && !fchown(fd, 0, 0);
+ 	if (ok) ok = fprintf(f, "config boot 'main'\n\toption enabled '1'\n\toption country '%s'\n"
+ 		"\toption shutdown_5g_first '%d'\n", p->country, p->shutdown_5g_first) > 0;
++	if (ok && p->open_driver)
++		ok = fputs("\toption driver 'open'\n", f) >= 0;
+ 	if (ok && p->shared_credentials)
+ 		ok = fputs("\toption shared_credentials '1'\n", f) >= 0;
+ 	for (int i = 0; ok && i < 2; i++) {
