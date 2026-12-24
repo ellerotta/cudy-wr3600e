@@ -1,6 +1,6 @@
 #!/bin/sh
-# Cudy BCM6764 port: recognise a one-time trial boot ("cudy-install.ts
-# --no-commit", "COMMIT=no install-on-router.sh"), so cudy-trial-keep can make
+# Cudy BCM6764 port: recognise a one-time trial boot (what every installer,
+# update-from-release.sh and LuCI's flash page do), so cudy-trial-keep can make
 # it permanent.
 #
 # How a trial works (Broadcom TPL, board_tpl.c get_fit_load_vol_id(); the same
@@ -35,7 +35,9 @@ cudy_trial() {
 	*/ubiblock0_6) run=2 ;;
 	*) return 0 ;;
 	esac
-	cur=$(head -c 1280 /dev/ubi0_1 2>/dev/null | tr '\000' '\n' | sed -n 's/^.*COMMITTED=\([12]\).*$/\1/p' | head -n1)
+	. /usr/share/cudy/metadata.sh
+	cudy_meta_read
+	cur=$META
 	[ -n "$cur" ] && [ "$cur" != "$run" ] || return 0
 	rr=$(dmesg 2>/dev/null | sed -n 's/^.*bcm96764: marker channel up, reset_reason=\([0-9a-f]\{8\}\).*$/\1/p' | tail -n1)
 	if [ -z "$rr" ]; then

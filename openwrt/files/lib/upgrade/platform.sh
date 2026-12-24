@@ -18,7 +18,7 @@ CUDY_FORCE_FILE=/tmp/cudy-sysupgrade.force
 # shellcheck disable=SC2034
 RAMFS_COPY_BIN="/usr/sbin/ubiupdatevol /usr/sbin/ubirsvol /usr/sbin/ubiblock sha256sum head tr uname"
 # shellcheck disable=SC2034
-RAMFS_COPY_DATA="/usr/bin/update-from-release.sh /usr/share/cudy/meta-committed1.bin /usr/share/cudy/meta-committed2.bin "
+RAMFS_COPY_DATA="/usr/bin/update-from-release.sh /usr/share/cudy/metadata.sh /usr/share/cudy/meta-committed1.bin /usr/share/cudy/meta-committed2.bin "
 
 cudy_vol_dev() {
 	local v

@@ -1,15 +1,27 @@
 #!/bin/sh
-# Keep the firmware of a trial boot (cudy-install.ts --no-commit): commit the
-# slot we are running from. A trial leaves the factory slot committed, so
-# without this the next reset of any kind returns to the factory firmware (the
-# loader boots the committed slot; see /lib/preinit/77_cudy_trial).
+# Keep the firmware of a trial boot (cudy-install.ts, install-on-router.sh,
+# update-from-release.sh, LuCI): commit the slot we are running from. A trial
+# leaves the old slot committed, so without this the next reset of any kind
+# returns to the old firmware (the loader boots the committed slot; see
+# /lib/preinit/77_cudy_trial). On any other boot it only repairs metadata
+# copies that an interrupted run left different.
 set -e
+. /usr/share/cudy/metadata.sh
 run=$(cat /tmp/cudy-trial 2>/dev/null || true)
-[ -n "$run" ] || { echo "this boot is not a trial boot; nothing to do"; exit 0; }
+if [ -z "$run" ]; then
+	cudy_meta_read
+	[ -n "$META" ] || { echo "neither metadata copy is readable" >&2; exit 1; }
+	[ "$META1" != "$META2" ] || { echo "this boot is not a trial boot; nothing to do"; exit 0; }
+	[ "$1" = "--yes" ] || { echo "the metadata copies differ ('$META1'/'$META2'), the loader boots slot $META. Re-run with --yes to repair the other copy"; exit 1; }
+	cudy_meta_repair || { echo "the metadata copies still differ ('$META1'/'$META2')" >&2; exit 1; }
+	echo "both metadata copies commit slot $META again"
+	exit 0
+fi
 [ "$1" = "--yes" ] || { echo "commits slot $run for good (the other slot stays as the fallback). Re-run with --yes"; exit 1; }
-ubiupdatevol /dev/ubi0_1 "/usr/share/cudy/meta-committed$run.bin"
-ubiupdatevol /dev/ubi0_2 "/usr/share/cudy/meta-committed$run.bin"
-sync
+rc=0
+cudy_meta_commit "$run" || rc=$?
+[ "$rc" != 1 ] || { echo "the metadata could not be written; slot $((3 - run)) stays committed, this is still a trial" >&2; exit 1; }
 rm -f /tmp/cudy-trial
 echo 0 > /proc/bcm96764_wdt_kick_secs
 echo "slot $run committed; it stays the boot slot, the trial watchdog deadline is cleared"
+[ "$rc" = 0 ] || { echo "metadata copy 2 could not be written; run cudy-trial-keep --yes again" >&2; exit 1; }
