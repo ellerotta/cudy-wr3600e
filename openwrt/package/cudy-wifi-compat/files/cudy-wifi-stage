@@ -238,6 +238,8 @@ probe)
 	}
 	[ ! -d /sys/module/wl ] || { echo 'Main driver already loaded; save logs instead of repeating the probe'; exit 1; }
 	verify_vendor
+	read -r console rest < /proc/sys/kernel/printk
+	trap 'echo "$console" > /proc/sys/kernel/printk' EXIT
 	echo 8 > /proc/sys/kernel/printk
 	echo 30 > /proc/sys/kernel/panic
 	cat /sys/module/hnd/sections/.text > /sys/module/bcm_shim/parameters/open_trace_hnd_text
