@@ -24,14 +24,6 @@ G=$O/target/linux/generic
 sed -i -e "s/^LINUX_VERSION-6\.12 = .*/LINUX_VERSION-6.12 = .${KVER##*.}/" \
 	-e "s/^LINUX_KERNEL_HASH-6\.12\.[0-9]* = .*/LINUX_KERNEL_HASH-$KVER = $KSHA/" "$G/kernel-6.12"
 grep -qx "LINUX_KERNEL_HASH-$KVER = $KSHA" "$G/kernel-6.12" || die "kernel-6.12 not pinned"
-n=0
-while read -r p _; do
-	case $p in '' | '#'*) continue ;; esac
-	rm "$O/target/linux/$p"
-	n=$((n + 1))
-done < "$S/kernel/drop-$KVER"
-cp -R "$S/kernel/generic/." "$G/"
-echo "linux $KVER: $n openwrt patches dropped, $(find "$S/kernel/generic" -name '*.patch' | wc -l) fitted"
 cp "$DL/linux-$KVER.tar.xz" "$O/dl/"
 
 for p in "$S"/patches/*.patch; do
@@ -80,6 +72,10 @@ facfd60ab2462a07ee251a7f6b329a2a7bfb22d784e66909b3ff220d03e3168a  meta-committed
 39fa3f193552e3c789a9cb08a178b9a66300cf9e7728daecad07b51f9fb64ff3  meta-committed2.bin
 EOF
 
+# downloads.openwrt.org has no bcm6764 target: apk update would fail on its feed
+grep -q "echo '%U/targets/%S/packages/packages.adb'; " "$O/include/feeds.mk" || die "feeds.mk: target feed not found"
+sed -i "/echo '%U\/targets\/%S\/packages\/packages.adb'; /d" "$O/include/feeds.mk"
+
 F=$O/package/system/fstools
 sed -i 's/^PKG_RELEASE:=1$/PKG_RELEASE:=2/' "$F/Makefile"
 grep -qx 'PKG_RELEASE:=2' "$F/Makefile" || die "fstools: PKG_RELEASE:=1 not found"
@@ -122,7 +118,7 @@ EOF
 rm -f "$O"/tmp/.targetinfo "$O"/tmp/.config-target.in "$O"/tmp/.packageinfo "$O"/tmp/.config-package.in
 cat > "$T/base-files/etc/cudy-release" <<EOF
 version=$VER
-openwrt=25.12.6
+openwrt=$OPENWRT_VERSION
 kernel=$KVER
 target=bcm6764/generic
 boards=R77 R69 R82
@@ -174,7 +170,7 @@ done
 ./scripts/feeds install -p packages sing-box curl jq >> "$L/feeds.log" 2>&1
 ./scripts/feeds install -p luci luci luci-ssl >> "$L/feeds.log" 2>&1
 sel=(CONFIG_TARGET_bcm6764=y CONFIG_TARGET_bcm6764_generic=y CONFIG_TARGET_bcm6764_generic_DEVICE_cudy_wr3600-v1=y
-	CONFIG_IMAGEOPT=y CONFIG_VERSIONOPT=y CONFIG_VERSION_NUMBER='"25.12.6"' CONFIG_VERSION_CODE="\"wr3600e-$VER\""
+	CONFIG_IMAGEOPT=y CONFIG_VERSIONOPT=y CONFIG_VERSION_NUMBER="\"$OPENWRT_VERSION\"" CONFIG_VERSION_CODE="\"wr3600e-$VER\""
 	CONFIG_VERSION_PRODUCT='"WR3600E V1"'
 	CONFIG_TARGET_ROOTFS_SQUASHFS=y '# CONFIG_TARGET_ROOTFS_INITRAMFS is not set'
 	CONFIG_PACKAGE_uhttpd=y CONFIG_PACKAGE_uhttpd-mod-ubus=y CONFIG_PACKAGE_rpcd-mod-file=y CONFIG_PACKAGE_ca-bundle=y

@@ -127,4 +127,3 @@ jobs:
           files: work/release/*
           body_path: work/release-notes.md
           fail_on_unmatched_files: true
-          prerelease: ${{ contains(github.ref_name, '-') }}

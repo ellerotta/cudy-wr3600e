@@ -28,7 +28,7 @@ ssh-keygen). Linux and macOS work; on Windows the password prompt echoes.
 
 Usage:
     bun cudy-install.ts --router 192.168.10.1 --password 'WebUiPassword' \\
-        --no-commit cudy-wr3600-sysupgrade-X.Y.Z.tar
+        --no-commit cudy-wr3600-sysupgrade-VERSION.tar
 
     bun cudy-install.ts --router 192.168.10.1 --password 'WebUiPassword' \\
         --no-commit cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq
