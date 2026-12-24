@@ -8,6 +8,8 @@ state=/tmp/cudy-wifi-boot
 # an end: a boot that finds it was reset by the start before
 mark=/etc/cudy-wifi-boot.trying
 wdt=/proc/bcm96764_wdt_kick_secs
+# the settings page and cudy-wifi-apply hold it too
+lock=/tmp/cudy-wifi-settings.lock
 
 say() {
 	logger -t cudy-wifi-boot "$*"
@@ -450,11 +452,12 @@ EOF
 }
 
 run_hostapd() {
-	hostapd -s -B -P "/tmp/cudy-ap-$band.pid" "/tmp/cudy-ap-$band.conf" &&
+	# the lock is this script's alone
+	hostapd -s -B -P "/tmp/cudy-ap-$band.pid" "/tmp/cudy-ap-$band.conf" 3>&- &&
 		attach_ap "$band" "$dev" "$1" 20 "$width"
 }
 
-# leaves the conf of an ap that did not come up
+# leaves the conf of an ap that did not come up: the watch goes on trying
 start_band() {
 	load_band "$1"
 	# started while the 5 GHz channel was checked
@@ -494,6 +497,51 @@ verify_chanspec() {
 	fi
 	printf '%s\n' "$primary" > "$state/channel_$band" || return 1
 	printf '%s\n' "$width" > "$state/width_$band"
+}
+
+restart_ap() {
+	local power cac=1
+	load_band "$1" || return 1
+	shutdown_ap "$band" "$dev" && stop_hostapd "$band" || return 1
+	power=$(cat "$state/power_$band" 2>/dev/null) || power=$tx_power
+	run_hostapd "$power" || return 1
+	if [ "$(linux_country)" != "$country" ] ||
+	   ! verify_chanspec "$band" "$dev" "$chanspec" "$width" "$standard"; then
+		shutdown_ap "$band" "$dev" || true
+		return 1
+	fi
+}
+
+ap_enabled() {
+	case "$(ap_state "$1" "$2")" in ENABLED|DFS) ;; *) return 1 ;; esac
+	# a restart of the network makes br-lan anew, without the radios
+	[ -e "/sys/class/net/br-lan/brif/$2" ] || ip link set dev "$2" master br-lan || true
+}
+
+check_aps() {
+	local name failures
+	for name in 5g 2g; do
+		[ -f "/tmp/cudy-ap-$name.conf" ] || continue
+		if [ ! -e "$state/down_$name" ]; then
+			ap_enabled "$name" "$(band_dev "$name")" && continue
+			sleep 5
+			ap_enabled "$name" "$(band_dev "$name")" && continue
+		fi
+		failures=$(cat "$state/down_$name" 2>/dev/null || echo 0)
+		echo "$((failures + 1))" > "$state/down_$name"
+		if [ "$failures" -lt 10 ] || [ "$((failures % 10))" = 0 ]; then
+			logger -p daemon.warn -t cudy-wifi-boot "$(band_name "$name") AP is not enabled, restarting its hostapd"
+			if restart_ap "$name"; then
+				rm -f "$state/down_$name" "$state/failed"
+				touch "$state/ready"
+				say "$(band_name "$name") AP is back"
+				continue
+			fi
+		fi
+		[ "$failures" != 9 ] ||
+			say "$(band_name "$name") Wi-Fi is down for 10 minutes and restarting hostapd does not help; the wired network is not affected." \
+				"Check its channel and country in LuCI (Network, Wi-Fi) and reboot the router when it suits you. Log: $state/boot.log"
+	done
 }
 
 uptime_s() {
@@ -562,8 +610,15 @@ status)
 shutdown)
 	# a reboot by hand is no failure of the start
 	rm -f "$mark"
-	[ -f "$state/started" ] || exit 0
-	rm -f "$state/started"
+	[ -f "$state/watch" ] || exit 0
+	# let a hostapd restart come to its end, and no other begin
+	exec 3>> "$lock"
+	attempt=0
+	until flock -n 3 || [ "$attempt" = 30 ]; do
+		attempt=$((attempt + 1))
+		sleep 1
+	done
+	rm -f "$state/watch"
 	[ "$(uci -q get cudy_wifi_boot.main.shutdown_5g_first || echo 1)" = 1 ] || exit 0
 	# The primary 5 GHz radio coordinates access with its 2.4 GHz peer.
 	# Leave the peer available until the primary AP and netdev are down.
@@ -580,8 +635,21 @@ shutdown)
 	echo CUDY_WIFI_SHUTDOWN_COMPLETE > /dev/kmsg
 	exit 0
 	;;
+watch)
+	umask 077
+	while sleep 60; do
+		(
+			flock -n 3 || exit 0
+			# sysupgrade has just ended hostapd for good
+			[ -f "$state/watch" ] && [ ! -e /tmp/cudy-sysupgrade.force ] || exit 0
+			exec >> "$state/boot.log" 2>&1
+			started_settings
+			check_aps
+		) 3>> "$lock" || true
+	done
+	;;
 start|boot) ;;
-*) echo 'Usage: cudy-wifi-boot start|boot|status|shutdown (SSID/key changes require a new embedded profile and reboot)' >&2; exit 1 ;;
+*) echo 'Usage: cudy-wifi-boot start|boot|watch|status|shutdown (SSID/key changes require a new embedded profile and reboot)' >&2; exit 1 ;;
 esac
 
 [ "$(uci -q get cudy_wifi_boot.main.enabled || true)" = 1 ] || exit 0
@@ -739,7 +807,7 @@ if [ -x /etc/init.d/packet_steering ]; then
 	/etc/init.d/packet_steering reload || echo 'Packet steering reload failed' >&2
 fi
 for name in 5g 2g; do
-	[ ! -f "/tmp/cudy-ap-$name.conf" ] || touch "$state/started"
+	[ ! -f "/tmp/cudy-ap-$name.conf" ] || touch "$state/watch"
 done
 case "$(bands_left)" in
 '') exit 1 ;;

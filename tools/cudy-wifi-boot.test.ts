@@ -204,6 +204,16 @@ class Router {
 	init = (action: string) => this.sh(`. ${this.f}/etc/init.d/cudy-wifi-boot; ${action}; rc=$?; wait; exit $rc`);
 	boot = (trial = false) => (this.reset(trial), this.init("boot"));
 	run = (command: string) => this.sh(`${this.f}/usr/sbin/cudy-wifi-boot ${command}`);
+	watch(minutes: number) {
+		this.put("minutes", `${minutes}\n`);
+		this.run("watch");
+	}
+	// hostapd is gone without having taken its access point down
+	hostapdDies(band: string) {
+		const pid = this.text(`tmp/cudy-ap-${band}.pid`).trim();
+		process.kill(+pid, "SIGKILL");
+		rmSync(join(this.f, "proc", pid), { recursive: true });
+	}
 	deadline = () => this.text(WDT).trim();
 	up = (dev: string) => this.has(`sys/class/net/br-lan/brif/${dev}`) && this.text(`state_${dev}`).trim() === "ENABLED";
 	started = (dev: string) => this.lines("calls").filter((c) => c === `hostapd ${dev}`).length;
@@ -363,3 +373,73 @@ describe("a reset while the drivers load", () => {
 	});
 });
 
+describe("the watch", () => {
+	const running = () => {
+		const r = new Router();
+		r.boot();
+		return r;
+	};
+	test("leaves access points that are up alone", () => {
+		const r = running();
+		r.watch(5);
+		expect([r.started("wl0"), r.started("wl1")]).toEqual([1, 1]);
+	});
+	test("a hostapd that died is started again, the other band is not touched", () => {
+		const r = running();
+		r.hostapdDies("5g");
+		r.watch(1);
+		expect([r.started("wl0"), r.started("wl1")]).toEqual([2, 1]);
+		expect(r.up("wl0")).toBe(true);
+		expect(r.has("tmp/cudy-wifi-boot/down_5g")).toBe(false);
+		expect(r.text("syslog")).toContain("5 GHz AP is back");
+	});
+	test("an access point that hostapd reports as disabled is started again", () => {
+		const r = running();
+		r.put("state_wl1", "DISABLED\n");
+		r.watch(1);
+		expect([r.started("wl0"), r.started("wl1")]).toEqual([1, 2]);
+		expect(r.up("wl1")).toBe(true);
+	});
+	test("a radio that a network restart left without the bridge goes back into it", () => {
+		const r = running();
+		rmSync(join(r.f, "sys/class/net/br-lan/brif/wl0"));
+		r.watch(1);
+		expect(r.up("wl0")).toBe(true);
+		expect(r.started("wl0")).toBe(1);
+	});
+	test("one entry with advice after ten failures, no deadline, and it comes back by itself", () => {
+		const r = running();
+		r.knob("hostapd_wl0");
+		r.hostapdDies("5g");
+		r.watch(9);
+		expect(r.text("syslog")).not.toContain("reboot the router");
+		r.watch(20);
+		expect(r.lines("syslog").filter((l) => l.includes("reboot the router")).length).toBe(1);
+		expect(r.started("wl0")).toBeLessThan(15);
+		expect(r.deadline()).toBe("0");
+		expect(r.up("wl1")).toBe(true);
+		r.knob("hostapd_wl0", false);
+		r.watch(10);
+		expect(r.up("wl0")).toBe(true);
+	});
+	test("a band whose hostapd failed at boot comes up later", () => {
+		const r = new Router();
+		r.knob("hostapd_wl0");
+		r.boot();
+		r.knob("hostapd_wl0", false);
+		r.watch(1);
+		expect(r.up("wl0")).toBe(true);
+	});
+	test("stands still during a sysupgrade and after a shutdown", () => {
+		const r = running();
+		r.put("tmp/cudy-sysupgrade.force", "0\n");
+		r.hostapdDies("5g");
+		r.watch(2);
+		expect(r.started("wl0")).toBe(1);
+		rmSync(join(r.f, "tmp/cudy-sysupgrade.force"));
+		expect(r.run("shutdown").code).toBe(0);
+		r.watch(2);
+		expect([r.started("wl0"), r.started("wl1")]).toEqual([1, 1]);
+		expect(r.has("sys/class/net/br-lan/brif/wl1")).toBe(false);
+	});
+});

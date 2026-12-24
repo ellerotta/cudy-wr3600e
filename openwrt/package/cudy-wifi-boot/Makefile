@@ -24,6 +24,7 @@ endef
 define Package/cudy-wifi-boot/install
 	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/config $(1)/usr/sbin $(1)/usr/libexec
 	$(INSTALL_BIN) ./files/cudy-wifi-boot.init $(1)/etc/init.d/cudy-wifi-boot
+	$(INSTALL_BIN) ./files/cudy-wifi-watch.init $(1)/etc/init.d/cudy-wifi-watch
 	$(INSTALL_BIN) ./files/cudy-wifi-boot $(1)/usr/sbin/
 	$(INSTALL_DATA) ./files/cudy-wifi-security $(1)/usr/libexec/
 	$(INSTALL_CONF) ./files/cudy_wifi_boot $(1)/etc/config/
