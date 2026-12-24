@@ -7,7 +7,9 @@ import { dirname, join } from "node:path";
 const REPO = join(import.meta.dir, "..");
 const PKG = join(REPO, "openwrt/package");
 const KVER = readFileSync(join(REPO, "build.sh"), "utf8").match(/^KVER=(.*)$/m)![1];
-const BUSYBOX = Bun.which("busybox");
+// not debian's: that one runs its own applets before anything in PATH, so also before the fakes
+const busybox = Bun.which("busybox");
+const BUSYBOX = busybox && Bun.spawnSync([busybox, "ash", "-c", "uname"], { env: { PATH: "/nonexistent" } }).exitCode !== 0 ? busybox : null;
 const ASH = BUSYBOX ? [BUSYBOX, "ash"] : ["sh"];
 const SLEEP = Bun.which("sleep")!;
 const MARK = "etc/cudy-wifi-boot.trying";
