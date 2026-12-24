@@ -279,12 +279,17 @@ the same kernel with its own device tree.
 - Wired: the 24.10 port's `enet6764`, `serdes6764` and `extsw6764`. `cudy-eth`
   takes over the Ethernet DMA. On the WR3600E all four jacks are on one switch;
   `cudy-e-wan` puts the WAN jack into VLAN 2, which is `eth0`. LAN1-3 are
-  `eth1`. The WR3600H has `cudy-h-wan` for its 2.5G WAN port.
+  `eth1`. The WR3600H has `cudy-h-wan` for its 2.5G WAN port. These drivers also
+  have a repository of their own, for other boards with this chip:
+  [bcm6764-ethernet](https://github.com/ellerotta/bcm6764-ethernet).
 - Wi-Fi: Broadcom's driver from the factory firmware, adapted at build time,
   on the 25.12 port's shim. The start scripts are in
   `openwrt/package/cudy-wifi-boot` and `openwrt/package/cudy-wifi-compat`. The
   MAC addresses come from `eth1`, the radio calibration from the 24.10 port. A
-  WR3600 with a valid `cudy_device` volume uses its own.
+  WR3600 with a valid `cudy_device` volume uses its own. An open driver for both
+  radios is in the works in my
+  [b43-next branch](https://github.com/ellerotta/b43-next/tree/bcm6764). It is not
+  in this image.
 - Buttons, trials and updates: `cudy-button`, `cudy-bootstate`,
   `cudy-trial-keep`, `update-from-release.sh`, `/lib/upgrade/platform.sh`.
 
