@@ -16,12 +16,16 @@
 # directly on top of / does NOT work - the mount is invisible to running
 # processes (verified on the build host).
 #
-# Failure order: UBIFS volume -> tmpfs overlay (settings in RAM, as in the
-# releases before 2026-09-11) -> mount_root start. A broken volume therefore
-# never makes the router unbootable.
+# Failure order: UBIFS volume -> the saved settings read-only with changes in
+# RAM, when the volume or the overlay on it cannot be written -> tmpfs overlay
+# (all settings in RAM), only when the volume does not mount at all ->
+# mount_root start. A broken volume therefore never makes the router
+# unbootable, and a full one does not look like a factory reset.
+# /tmp/cudy-overlay says which it was: ok, full, readonly or ram.
 
 CUDY_VOL_NAME=cudy66_data
-CUDY_VOL_BYTES=4194304
+CUDY_VOL_LEBS_MIN=34
+CUDY_VOL_LEBS_MAX=128
 CUDY_OVL_DIR=owrt25
 
 cudy_log() {
@@ -39,24 +43,67 @@ find_cudy_vol() {
 	return 1
 }
 
+# size of a new volume in bytes: what is free without the blocks the smaller
+# rootfs needs to grow to the size of the other one, and 16 more for growth
+cudy_new_volume_size() {
+	local u=/sys/class/ubi free a b n
+	free=$(cat "$u/ubi0/avail_eraseblocks") a=$(cat "$u/ubi0_4/reserved_ebs") b=$(cat "$u/ubi0_6/reserved_ebs")
+	n=$((free - (a > b ? a - b : b - a) - 16))
+	[ "$n" -le "$CUDY_VOL_LEBS_MAX" ] || n=$CUDY_VOL_LEBS_MAX
+	[ "$n" -ge "$CUDY_VOL_LEBS_MIN" ] || n=$CUDY_VOL_LEBS_MIN
+	[ "$free" -ge "$n" ] || {
+		cudy_log "only $free free eraseblocks, the settings volume needs $CUDY_VOL_LEBS_MIN"
+		return 1
+	}
+	echo $((n * $(cat "$u/ubi0/eraseblock_size")))
+}
+
+# factoryreset leaves this mark (fstools' FS_STATE_PENDING); finish what it began
+cudy_finish_reset() {
+	local f
+	[ "$(readlink /overlay/.fs_state)" = 1 ] || return 0
+	for f in /overlay/* /overlay/.[!.]*; do
+		[ "$f" = /overlay/.fs_state ] || rm -rf "$f"
+	done
+	sync
+	rm -f /overlay/.fs_state
+	cudy_log "settings erased"
+}
+
+# a full UBIFS still takes an empty file, but no data and at times no work
+# directory for overlayfs
+cudy_writable() {
+	[ "$(df -k /overlay | awk 'NR == 2 { print $4 }')" -ge 256 ] &&
+		touch /overlay/.cudy66 2>/dev/null && rm -f /overlay/.cudy66
+}
+
 # mount the persistent volume on /overlay; 1 = not available
 cudy_mount_volume() {
-	local dev
+	local dev size
 
 	dev="$(find_cudy_vol)" || {
-		ubimkvol /dev/ubi0 -N "$CUDY_VOL_NAME" -s "$CUDY_VOL_BYTES" >/dev/null 2>&1
+		size=$(cudy_new_volume_size) || return 1
+		ubimkvol /dev/ubi0 -N "$CUDY_VOL_NAME" -s "$size" >/dev/null 2>&1
 		dev="$(find_cudy_vol)" || return 1
 	}
 	grep -qw ubifs /proc/filesystems || return 1
-	mount -t ubifs -o rw,noatime "$dev" /overlay 2>/dev/null || return 1
-	# must be writable, or it is useless as an upper layer
-	if ! touch /overlay/.cudy66 2>/dev/null; then
-		umount /overlay 2>/dev/null
-		return 1
-	fi
-	rm -f /overlay/.cudy66
+	cudy_state=ok
+	mount -t ubifs -o rw,noatime "$dev" /overlay 2>/dev/null || {
+		mount -t ubifs -o ro,noatime "$dev" /overlay 2>/dev/null || return 1
+		cudy_state="readonly"
+	}
 	echo "$dev" > /tmp/.cudy-overlay-dev 2>/dev/null
-	return 0
+	[ "$cudy_state" = ok ] || return 0
+
+	cudy_finish_reset
+	cudy_writable && return 0
+	rm -f "/overlay/$CUDY_OVL_DIR/boot.log" "/overlay/$CUDY_OVL_DIR/boot.log.1"
+	sync
+	cudy_writable && {
+		cudy_log "$CUDY_VOL_NAME was full, removed the boot logs"
+		return 0
+	}
+	cudy_state=full
 }
 
 cudy_seed() {
@@ -71,11 +118,16 @@ cudy_seed() {
 }
 
 # libfstools fopivot()+pivot(): overlay on /mnt, then pivot_root
+# $1: lower directories, $2: where upper and work are
 cudy_pivot_overlay() {
-	cudy_seed
-	mkdir -p "/overlay/$CUDY_OVL_DIR/upper" "/overlay/$CUDY_OVL_DIR/work" || return 1
-	mount -t overlay -o "noatime,lowerdir=/,upperdir=/overlay/$CUDY_OVL_DIR/upper,workdir=/overlay/$CUDY_OVL_DIR/work" \
-		overlayfs:/overlay /mnt || return 1
+	mkdir -p "$2/upper" "$2/work" 2>/dev/null
+	mount -t overlay -o "noatime,lowerdir=$1,upperdir=$2/upper,workdir=$2/work" \
+		overlayfs:/overlay /mnt 2>/dev/null || return 1
+	# without room for its work directory overlayfs mounts read-only
+	! grep -q '^overlayfs:/overlay /mnt overlay ro' /proc/mounts || {
+		umount /mnt 2>/dev/null
+		return 1
+	}
 	mount -o noatime,move /proc /mnt/proc || {
 		umount /mnt 2>/dev/null
 		return 1
@@ -93,13 +145,25 @@ cudy_pivot_overlay() {
 }
 
 mount_cudy_overlay() {
+	local cudy_state='' o="/overlay/$CUDY_OVL_DIR"
 	grep -q ' /tmp tmpfs ' /proc/mounts || {
 		mount -t tmpfs -o mode=755,noatime tmpfs /tmp || return 1
 	}
 
 	if cudy_mount_volume; then
-		if cudy_pivot_overlay; then
+		[ "$cudy_state" != ok ] || {
+			cudy_seed
+			sh /usr/libexec/cudy-overlay-tidy
+		}
+		if [ "$cudy_state" != readonly ] && cudy_pivot_overlay / "$o"; then
 			cudy_log "persistent overlay mounted ($(cat /tmp/.cudy-overlay-dev))"
+			[ "$cudy_state" = ok ] || cudy_log "$CUDY_VOL_NAME is FULL: the saved settings are in use, new ones cannot be saved until files are deleted"
+			echo "$cudy_state" > /tmp/cudy-overlay
+			return 0
+		fi
+		if [ -d "$o/upper" ] && cudy_pivot_overlay "$o/upper:/" /tmp/.cudy-overlay-ram; then
+			cudy_log "$CUDY_VOL_NAME cannot be written (state: $cudy_state): the saved settings are in use, changes will NOT survive a reboot; to make room delete files in $o/upper"
+			echo readonly > /tmp/cudy-overlay
 			return 0
 		fi
 		umount /overlay 2>/dev/null
@@ -111,8 +175,9 @@ mount_cudy_overlay() {
 
 	# settings in RAM, as before
 	mount -t tmpfs -o mode=0755,noatime tmpfs /overlay || return 1
-	if cudy_pivot_overlay; then
+	if cudy_pivot_overlay / "$o"; then
 		cudy_log "tmpfs overlay mounted, settings will NOT survive a reboot"
+		echo ram > /tmp/cudy-overlay
 		return 0
 	fi
 	umount /overlay 2>/dev/null
