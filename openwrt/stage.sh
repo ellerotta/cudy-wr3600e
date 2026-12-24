@@ -88,10 +88,9 @@ cp "$S"/fstools/*.patch "$F/patches/"
 
 mkdir -p "$P"
 for d in cudy-ethernet cudy-radio-bus cudy-native-cfg80211 cudy-signed-regdb cudy-wifi-compat cudy-wifi-vendor \
-	cudy-wifi-boot cudy-wifi-tools cudy-wifi-settings; do
+	cudy-wifi-tools cudy-wifi-settings; do
 	cp -R "$TO/package/$d" "$P/"
 done
-printf "\toption channel_5g '44'\n" >> "$P/cudy-wifi-boot/files/cudy_wifi_boot"
 R=$P/cudy-radio-bus/src
 mkdir -p "$R/enet66" "$R/vpcie66"
 cp "$TP/port66/enet66/enet6764.h" "$R/enet66/"
