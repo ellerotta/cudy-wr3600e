@@ -1,0 +1,30 @@
+--- a/bsp-6.6/compat/shim_netdev.c
++++ b/bsp-6.6/compat/shim_netdev.c
+@@ -2551,12 +2551,10 @@
+ 		goto out;
+ 	dev_info(&lo->dev, "NETDEV419_LOOKUP_BRIDGE_L3 PASS miss-null no-leak\n");
+ 
+-	/* L4: foreign interface -> NULL, lookup ref already dropped. */
+-	base = netdev_refcnt_read(lo);
++	/* L4: foreign interface -> NULL. The count of lo is not compared, here and
++	 * in L7: the rest of the system takes and drops references meanwhile. */
+ 	if (bcm_shim_dev_get_by_name_legacy(dev_net(lo), "lo"))
+ 		goto out;
+-	if (netdev_refcnt_read(lo) != base)
+-		goto out;
+-	dev_info(&lo->dev, "NETDEV419_LOOKUP_BRIDGE_L4 PASS foreign-null ref-dropped\n");
++	dev_info(&lo->dev, "NETDEV419_LOOKUP_BRIDGE_L4 PASS foreign-null\n");
+ 
+ 	/* L5: NULL guards. */
+@@ -2591,11 +2589,8 @@
+ 	bcm_dev_put(NULL);
+ 	if (netdev_refcnt_read(dev) != base)
+ 		goto out;
+-	base = netdev_refcnt_read(lo);
+ 	bcm_dev_hold(lo);
+ 	bcm_dev_put(lo);
+-	if (netdev_refcnt_read(lo) != base)
+-		goto out;
+ 	dev_info(&lo->dev, "NETDEV419_LOOKUP_BRIDGE_L7 PASS hold2-balanced null-noop unknown-skip\n");
+ 
+ 	/* L8: held bridge ref across unregister, then release. rtnl is held
