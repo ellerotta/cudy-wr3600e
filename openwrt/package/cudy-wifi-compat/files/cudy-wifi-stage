@@ -189,6 +189,7 @@ selftest)
 	if [ -f /etc/cudy-parallel-prep ]; then parallel_prep=1; fi
 	tx_profile=0
 	if [ -f /etc/cudy-lan-profile ]; then tx_profile=1; fi
+	# no access point here uses multi-link: without it the radios do not wait for each other
 	load bcm_shim dma_selftest=1 skb_selftest=1 skb_bridge_selftest=1 skb_tx_room_selftest=1 \
 		archer_rx_handoff="$archer_rx" \
 		archer_tx_handoff="$archer_tx" \
@@ -197,6 +198,7 @@ selftest)
 		skb_fast_path="$skb_fast_path" skb_rx_batch="$rx_batch" skb_rx_pool="$rx_batch" \
 		netdev_selftest=1 netdev_write_selftest=1 netdev_lifecycle_selftest=1 \
 		wiphy_selftest=1 wdev_selftest=1 custom_reg_selftest=1 xmit_handshake=1 \
+		'wl_mlo_config="-1 -1 -1 -1"' \
 		et0macaddr="$ET0_MAC" wl0_hwaddr="$WL0_MAC" wl1_hwaddr="$WL1_MAC"
 	dmesg > "$logs/selftest.log"
 	for marker in DMA419_SELFTEST SKB419_SELFTEST SKB419_BRIDGE NETDEV419_SELFTEST \
