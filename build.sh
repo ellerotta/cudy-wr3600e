@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build OpenWrt 25.12.6 with Linux 6.12.123 for the Cudy WR3600 (board R77),
+# Build OpenWrt 25.12.7 with Linux 6.12.123 for the Cudy WR3600 (board R77),
 # WR3600H (R69) and WR3600E (R82) in a podman container: one rootfs, a bootfs
 # per board.
 #
@@ -34,8 +34,8 @@ JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 IMAGE=localhost/cudy-wr3600e-build
 
 OPENWRT_URL=https://github.com/openwrt/openwrt.git
-OPENWRT_TAG=v25.12.6
-OPENWRT_COMMIT=64900e756efa667774214f9c6b17c113222e01f7
+OPENWRT_TAG=v25.12.7
+OPENWRT_COMMIT=9b2171e9c4934faed2e074f9075c26686b55b505
 KVER=6.12.123
 KSHA=392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5
 TP_URL=https://github.com/gfreenan755/cudy-wr3600-openwrt25
@@ -131,7 +131,7 @@ fetch() {
 
 prepare() {
 	say "stage the R82 target into /work/openwrt"
-	KVER=$KVER KSHA=$KSHA VER=$VER HZ=$HZ OPENWRT_COMMIT=$OPENWRT_COMMIT TP_COMMIT=$TP_COMMIT PORT_COMMIT=$PORT_COMMIT \
+	KVER=$KVER KSHA=$KSHA VER=$VER HZ=$HZ OPENWRT_VERSION=${OPENWRT_TAG#v} OPENWRT_COMMIT=$OPENWRT_COMMIT TP_COMMIT=$TP_COMMIT PORT_COMMIT=$PORT_COMMIT \
 		bash /src/openwrt/stage.sh
 }
 
@@ -166,8 +166,8 @@ images() {
 		echo "bootfs $b: $bsz bytes, $(( (bsz + 126975) / 126976 )) of 27 LEB"
 	done
 	grep -a -m1 -o 'Linux version [^#]*#0 SMP [A-Za-z0-9: ]*' "$K/arch/arm/boot/Image"
-	cp "$bin/openwrt-25.12.6-bcm6764-generic-cudy_wr3600-v1-squashfs-rootfs.squashfs" out/cudy-wr3600-rootfs.sq
-	cp "$bin/openwrt-25.12.6-bcm6764-generic-cudy_wr3600-v1.manifest" out/packages.manifest
+	cp "$bin/openwrt-${OPENWRT_TAG#v}-bcm6764-generic-cudy_wr3600-v1-squashfs-rootfs.squashfs" out/cudy-wr3600-rootfs.sq
+	cp "$bin/openwrt-${OPENWRT_TAG#v}-bcm6764-generic-cudy_wr3600-v1.manifest" out/packages.manifest
 	unsquashfs -cat out/cudy-wr3600-rootfs.sq etc/cudy-release > out/cudy-release
 	[ "$(sed -n 's/^version=//p' out/cudy-release)" = "$VER" ] ||
 		die "the rootfs is not version $VER: run ./build.sh prepare world again"

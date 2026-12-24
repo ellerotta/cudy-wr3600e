@@ -63,7 +63,7 @@ describe("manifest", () => {
 		expect(m.boards.map((b) => `${b.board} ${b.bootfs}`)).toEqual([
 			"R77 cudy-wr3600-bootfs-r77.itb", "R69 cudy-wr3600-bootfs-r69.itb", "R82 cudy-wr3600-bootfs-r82.itb",
 		]);
-		expect(m.base.openwrt.version).toBe("25.12.6");
+		expect(m.base.openwrt.version).toBe("25.12.7");
 		expect(buildSh).toContain(`OPENWRT_COMMIT=${m.base.openwrt.commit}`);
 		expect(m.base.linux).toBe("6.12.123");
 		expect(buildSh).toContain(`TP_COMMIT=${m.base.port25.commit}`);
