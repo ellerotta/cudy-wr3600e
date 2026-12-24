@@ -1,70 +1,81 @@
 # Changelog
 
-Each release gets a `## vX.Y.Z` section; the release workflow copies it into
-the GitHub release and into `manifest.json`. A tag without a section here
-fails the build on purpose.
+From 25.12.7-1 on, a version is the OpenWrt release and my build number on it:
+25.12.7-1 is my first build on OpenWrt 25.12.7, 25.12.7-2 would be the second.
+0.1.0 and 0.1.1 came before. They were built on OpenWrt 24.10.
 
-## Unreleased
+Each release gets a `## vVERSION` section. The release workflow copies it into
+the GitHub release and into `manifest.json`. A tag without a section here fails
+the build on purpose.
 
-OpenWrt 25.12.6 with Linux 6.12.123, for the WR3600E (R82) only. Built from
-source in a podman container on top of the 25.12 port
-(gfreenan755/cudy-wr3600-openwrt25) instead of repacking the 24.10 port's
-release.
+## v25.12.7-1 (date open)
 
-- Linux 6.12.123 (OpenWrt 25.12.6 ships 6.12.112): 42 of OpenWrt's 6.12
-  patches dropped (already upstream, or conflicting and not built here),
-  two refitted, and `struct pci_dev` kept at the 6.12.112 layout the Wi-Fi
-  blobs read. The list is in README "Linux 6.12.123". 1000 Hz and
-  high-resolution timers; the kernel takes its root from U-Boot.
-- Our R82 device tree on 6.12 (five changes, README "The device tree"); the
-  model stays `Broadcom BCM96764/R82`, so v0.1.1's updater accepts the
-  bootfs.
-- Wired: the 24.10 port's Ethernet drivers with the R82 arguments,
-  `cudy-eth` (our Ethernet DMA driver, with the opt-in `tx_csb` and
-  `irq_cpu` parameters) and `cudy-e-wan` (WAN on switch port 3) as OpenWrt
-  kernel packages, loaded by the same preinit hooks.
-- Wi-Fi: the 25.12 port's stack (shim, `cudy-wifi-boot`, LuCI page) with the
-  R82's identity of the 24.10 image: base MAC from `eth1`, radios +2/+3, the
-  factory NVRAM the 24.10 shim embedded. The Broadcom blobs come from the
-  24.10 port's v2026-09-17 release and are adapted at build time. No
-  cudywrd, no `cudy-wifi`, `cudy-netspread` or dnsmasq shim: those belong to
-  the 24.10 images.
-- `apk` instead of `opkg`, LuCI over HTTPS, firewall4, PPPoE, sing-box with
-  tun/tproxy, ubi-utils (`ubiupdatevol`, `ubirsvol` replace the port's
-  `ubiwrite`, `ubimkvol`).
-- Settings live in `cudy66_data:/owrt25/` next to the 24.10 settings, which
-  stay untouched. The first boot copies the root password and SSH keys and
-  migrates WAN, LAN address, DHCP and static leases, firewall zones and the
-  first access point per band from the 24.10 layer
-  (`/overlay/owrt25/migrate.log`). Every boot leaves a boot log in
-  `/overlay/owrt25/boot.log`, readable from 24.10.
-- Trial boots: a trial resets itself into the committed slot 900 s after
-  boot unless it is kept with `cudy-trial-keep --yes`, which now also
-  clears that deadline. `touch /etc/cudy-keep` runs a trial without the
-  deadline (and without committing it). Non-trial boots have no deadline.
-  The hand-built trial image used `/etc/cudy-k612-keep` for this; it is
-  ignored now and can be deleted.
-- Installers: `cudy-install.ts`, `install-on-router.sh`,
-  `update-from-release.sh` and sysupgrade accept only the R82 (model
-  `Broadcom BCM96764/R82`); the release tar holds `bootfs-r82.itb`,
-  `rootfs.sq` and `SHA256SUMS`. They still read our 24.10 tars, to go back.
-  There is no WR3600 (R77) or WR3600H (R69) image of this series; the
-  multi-board 24.10 work stays unreleased.
-- `manifest.json` is format 3: one board, the pinned OpenWrt, Linux and port
-  sources in `base`, no `min_cudywrd`.
-- Reproducible build: the kernel version string is pinned to
-  `cudy@wr3600e-build`.
+The first release on OpenWrt 25.12, with Linux 6.12.123. The image is now built
+from source. I run it on a WR3600E. <!-- check on the router --> The images for the
+WR3600 and WR3600H have never run on those routers.
 
-Update from v0.1.1: it cannot read the new tar, so give its
-`update-from-release.sh` the two files, as a trial:
-`COMMIT=no sh /usr/bin/update-from-release.sh /tmp/cudy-wr3600-bootfs-r82.itb /tmp/cudy-wr3600-rootfs.sq`,
-then `cudy-trial-keep --yes` on 25.12 to keep it (INSTALL.md).
+Coming from v0.1.1, read "From v0.1.x" in INSTALL.md first. v0.1.1 cannot read
+the new tar, and without `COMMIT=no` it installs without a trial.
+
+Security
+
+- OpenWrt 25.12.7 closes a hole in the web server: anyone who could reach the
+  router's web page could run commands as root without a password
+  (GHSA-788h-w5m4-j5xv). v0.1.0 and v0.1.1 have that hole.
+- WAN and LAN are no longer joined for a few seconds while the router boots.
+  The LAN ports get their link a few seconds later for that.
+
+Updates
+
+- Every installation and update is a trial. The new version starts once, and
+  the router goes back at the next restart or 15 minutes after boot unless you
+  keep it. To skip the trial you now have to ask for it, with `--commit` or
+  `COMMIT=yes`. `--no-commit` is gone. <!-- check on the router -->
+- LuCI shows a banner during a trial, with the time left and the buttons "Keep"
+  and "Go back". <!-- check on the router -->
+- A package of the image that you upgraded by hand gives way to the one in a
+  newer image. Packages you added stay. <!-- check on the router -->
+
+Settings and reset
+
+- The first boot takes over the main settings of v0.1.x: internet, LAN address,
+  DHCP and static leases, Wi-Fi, root password, SSH keys. The old ones stay for
+  going back. The README lists what is not taken over.
+- The reset button works, and so does "Perform reset" in LuCI. Both erase the
+  settings of v0.1.x too. <!-- check on the router -->
+- A full settings volume no longer looks like a factory reset. The router starts
+  with your settings, and LuCI says that new ones cannot be saved. <!-- check on the router -->
+
+Wi-Fi
+
+- New Wi-Fi software with its own page in LuCI: Network, Wi-Fi.
+- If one band does not start, the other still does, and the wired network stays
+  up. <!-- check on the router -->
+- After two restarts in a row caused by the Wi-Fi start, Wi-Fi stays off until
+  you change its settings. <!-- check on the router -->
+- The router checks both networks once a minute and brings back one that is
+  gone. <!-- check on the router -->
+
+Other changes
+
+- `apk` replaces `opkg`. LuCI also answers on HTTPS.
+- The factory firmware's own settings are no longer erased at the first boot.
+  <!-- check on the router -->
+
+Know before you install
+
+- A fresh install has the Wi-Fi `CudyWR3600` with the password `12345678` and no
+  root password. Change both first.
+- Provider VLANs and IPTV do not work on the WR3600E.
+- IPv6 is off on the LAN after the first boot.
+- Kernel modules cannot be installed from OpenWrt's package feed.
+- Both Wi-Fi bands send at 10 dBm until you raise it.
 
 ## v0.1.1
 
 - sysport66, a new driver for the SoC's Ethernet DMA, replaces that part of
   the port's enet6764: receive interrupt instead of a 10 ms poll, zero-copy
-  receive, a real transmit ring. On our unit ping to the router went from
+  receive, a real transmit ring. On my router ping to it went from
   3.7 to 0.18 ms, WAN downloads from 30-59 to 121-207 Mbit/s (4 streams)
   and from ~22 to 150 Mbit/s (1 stream), wired LAN to 614/901 Mbit/s.
   `uci set wifi66.settings.sysport66=0; uci commit wifi66; reboot` goes back
@@ -92,7 +103,7 @@ then `cudy-trial-keep --yes` on 25.12 to keep it (INSTALL.md).
 
 ## v0.1.0
 
-First public build. Same base as the image that has been running on our
+First public build. Same base as the image that has been running on my
 WR3600E since 2026-12-08: the port's v2026-11-24-pre release with the R82
 device tree, WAN on switch port 3, and the trial boot fix.
 
@@ -101,6 +112,6 @@ New compared to that image:
 - wifi66 takes the LAN address from `wifi66.settings.lan`, serves static
   leases and follows podkop's DNS settings; `/etc/init.d/dnsmasq` hands
   restarts to it.
-- netspread spreads the network work over the four cores. On our unit that
+- netspread spreads the network work over the four cores. On my router that
   took 5 GHz from 60-70 to 160-180 Mbit/s.
 - The dead `podkop sota_*` crontab lines are gone.
