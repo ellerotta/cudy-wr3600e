@@ -140,13 +140,17 @@ blk_up() {
 		command -v ubiblock >/dev/null || return 1
 		ubiblock -c "$RVOL" >/dev/null 2>&1 || return 1
 		BLK_MADE=1
+		# not left to procd: it waits for this script while LuCI has an image
+		# checked, and it is gone when sysupgrade writes
+		dev=$(cat "/sys/class/block/${UBIBLK##*/}/dev")
+		mknod "$UBIBLK" b "${dev%:*}" "${dev#*:}" 2>/dev/null || true
 	fi
-	i=0; while [ ! -b "$UBIBLK" ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done
 	[ -b "$UBIBLK" ]
 }
 blk_down() {
 	[ -n "$BLK_MADE" ] || return 0
 	ubiblock -r "$RVOL" >/dev/null 2>&1 || say "WARNING: could not remove $UBIBLK again"
+	rm -f "$UBIBLK"
 	BLK_MADE=
 }
 

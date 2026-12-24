@@ -25,12 +25,17 @@ function router(otherBlock: boolean) {
 	if (otherBlock) put("dev/ubiblock0_6", "");
 	put("img/bootfs.itb", "\xd0\x0d\xfe\xed....Broadcom BCM96764/R82\0....");
 	put("img/rootfs.sq", Buffer.alloc(4096, 7));
+	// nobody makes the node in /dev: procd waits for the script, or is gone
 	put("bin/ubiblock", `#!/bin/sh
 echo "ubiblock $1 \${2##*/}" >> ${f}/calls
+d=${f}/sys/class/block/ubiblock0_\${2##*_}
 case "$1" in
--c) : > "${f}/dev/ubiblock0_\${2##*_}" ;;
--r) rm -f "${f}/dev/ubiblock0_\${2##*_}" ;;
+-c) mkdir -p "$d"; echo 254:4 > "$d/dev" ;;
+-r) rm -r "$d" ;;
 esac
+`, 0o755);
+	put("bin/mknod", `#!/bin/sh
+[ "$2 $3 $4" = "b 254 4" ] && : > "$1"
 `, 0o755);
 	put("bin/mount", `#!/bin/sh
 for a; do src=$t; t=$a; done
