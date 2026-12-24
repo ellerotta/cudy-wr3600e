@@ -165,6 +165,18 @@ run() {
 	watch
 }
 
+# cpu 0 has the interrupt of the wired ports. they are there while the radio is up, and what
+# is set stays when it goes down and up
+spread_irqs() {
+	local band irq cpu=0
+	for band in 5g 2g; do
+		cpu=$((cpu + 1))
+		for irq in $(awk -v node="$(node "$band")" 'index($NF, node) { print $1 + 0 }' /proc/interrupts); do
+			echo "$cpu" > "/proc/irq/$irq/smp_affinity_list"
+		done
+	done
+}
+
 # every access point that netifd should have is up
 aps_up() {
 	local status band section ifname up
@@ -199,6 +211,7 @@ watch() {
 	done
 	touch "$state/up"
 	say 'the access points are up'
+	spread_irqs
 	deadline "$((HOLD + 120))"
 	end=$(($(uptime_s) + HOLD))
 	while [ "$(uptime_s)" -lt "$end" ]; do
