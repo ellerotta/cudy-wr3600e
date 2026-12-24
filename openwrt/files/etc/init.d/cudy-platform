@@ -2,10 +2,17 @@
 # shellcheck disable=SC2034
 START=09
 
+# the last two boots take about 1.5 mb before compression; settings come first
+log_room() {
+	[ "$(df -k /overlay | awk 'NR == 2 { print $4 }')" -ge 1024 ]
+}
+
 boot_log() {
 	local log=/overlay/owrt25/boot.log t up rest
 	[ -d /overlay/owrt25 ] || return 0
 	[ -f "$log" ] && mv -f "$log" "$log.1"
+	log_room || rm -f "$log.1"
+	log_room || return 0
 	for t in 60 120 300; do
 		read -r up rest < /proc/uptime
 		[ "${up%.*}" -lt "$t" ] && sleep $((t - ${up%.*}))
@@ -21,13 +28,21 @@ boot_log() {
 	done
 }
 
+# the watchdog deadline: 900 s after boot on a trial, none otherwise.
+# /etc/cudy-keep switches it off for the one version it names
+start() {
+	local version deadline=0
+	[ -e /proc/bcm96764_wdt_kick_secs ] || return 0
+	version=$(sed -n 's/^version=//p' /etc/cudy-release)
+	if [ -f /tmp/cudy-trial ] && [ "$(cat /etc/cudy-keep 2>/dev/null)" != "$version" ]; then
+		deadline=900
+		logger -t cudy-platform 'trial boot: watchdog deadline 900 s after boot (cudy-trial-keep --yes commits this slot and clears it)'
+	fi
+	echo "$deadline" > /proc/bcm96764_wdt_kick_secs
+	echo "$deadline" > /tmp/cudy-trial-deadline
+}
+
 boot() {
 	( boot_log ) </dev/null >/dev/null 2>&1 &
-	[ -e /proc/bcm96764_wdt_kick_secs ] || return 0
-	if [ -f /tmp/cudy-trial ] && [ ! -f /etc/cudy-keep ]; then
-		echo 900 > /proc/bcm96764_wdt_kick_secs
-		logger -t cudy-platform 'trial boot: watchdog deadline 900 s after boot (cudy-trial-keep --yes commits this slot and clears it)'
-	else
-		echo 0 > /proc/bcm96764_wdt_kick_secs
-	fi
+	start
 }

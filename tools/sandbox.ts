@@ -32,7 +32,7 @@ export function sandbox(prefix: string) {
 	const fake = (name: string, body: string) => put(`bin/${name}`, `#!/bin/sh\nF="${f}"\n${body}\n`, 0o755);
 	/** a script with its absolute paths pointed into the sandbox */
 	const local = (script: string) =>
-		script.replace(/(^|[\s"'=(:,<>])\/(proc|sys|tmp|dev|overlay|rom|mnt|etc|usr|lib)\b/gm, `$1${f}/$2`);
+		script.replace(/(^|[\s"'=(:,<>])\/(proc|sys|tmp|dev|overlay|rom|mnt|etc|usr|lib)\b(?!\/null)/gm, `$1${f}/$2`);
 	/** a file of the image, the same way */
 	const image = (p: string, edit: (s: string) => string = (s) => s) =>
 		put(p, local(edit(readFileSync(join(FILES, p), "utf8"))), 0o755);
