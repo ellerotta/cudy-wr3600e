@@ -1,0 +1,40 @@
+#!/bin/sh
+# ubus object cudy-trial, for the banner in LuCI
+# (/www/luci-static/resources/preload/cudy-trial.js)
+
+status() {
+	local slot='' version end up rest left=0 overlay free
+	slot=$(cat /tmp/cudy-trial 2>/dev/null)
+	version=$(sed -n 's/^version=//p' /etc/cudy-release | tr -cd 'A-Za-z0-9._+~-')
+	end=$(cat /tmp/cudy-trial-deadline 2>/dev/null)
+	read -r up rest < /proc/uptime
+	[ -z "$slot" ] || [ "${end:-0}" -le "${up%.*}" ] || left=$((end - ${up%.*}))
+	overlay=$(cat /tmp/cudy-overlay 2>/dev/null)
+	free=$(df -k /overlay | awk 'NR == 2 { print $4 }')
+	[ "${overlay:-ok}" != ok ] || [ "${free:-0}" -ge 256 ] || overlay=full
+	printf '{ "trial": %s, "version": "%s", "seconds": %d, "settings": "%s" }\n' \
+		"$([ -n "$slot" ] && echo true || echo false)" "$version" "$left" "${overlay:-ok}"
+}
+
+case "$1" in
+list)
+	echo '{ "status": {}, "keep": {}, "back": {} }'
+	;;
+call)
+	case "$2" in
+	status) status ;;
+	keep)
+		cudy-trial-keep --yes >/dev/null 2>&1 && echo '{ "ok": true }' || echo '{ "ok": false }'
+		;;
+	back)
+		# the loader goes back to the committed slot on any reset
+		if [ -f /tmp/cudy-trial ]; then
+			(sleep 1; reboot) >/dev/null 2>&1 &
+			echo '{ "ok": true }'
+		else
+			echo '{ "ok": false }'
+		fi
+		;;
+	esac
+	;;
+esac
