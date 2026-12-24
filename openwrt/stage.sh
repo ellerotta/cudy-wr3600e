@@ -84,6 +84,11 @@ grep -qx 'PKG_RELEASE:=2' "$F/Makefile" || die "fstools: PKG_RELEASE:=1 not foun
 mkdir -p "$F/patches"
 cp "$S"/fstools/*.patch "$F/patches/"
 
+H=$O/package/network/services/hostapd
+sed -i 's/^PKG_RELEASE:=11$/PKG_RELEASE:=12/' "$H/Makefile"
+grep -qx 'PKG_RELEASE:=12' "$H/Makefile" || die "hostapd: PKG_RELEASE:=11 not found"
+cp "$S"/hostapd/*.patch "$H/patches/"
+
 mkdir -p "$P"
 for d in cudy-ethernet cudy-radio-bus cudy-native-cfg80211 cudy-signed-regdb cudy-wifi-compat cudy-wifi-vendor \
 	cudy-wifi-tools cudy-wifi-settings; do

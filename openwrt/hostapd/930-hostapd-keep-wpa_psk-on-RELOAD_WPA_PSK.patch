@@ -1,0 +1,27 @@
+A key given as wpa_psk= (64 hex digits) is in no file, and the reload dropped
+it: every station was refused after it. netifd reloads the keys of a running
+network when another one is added next to it.
+
+--- a/hostapd/ctrl_iface.c
++++ b/hostapd/ctrl_iface.c
+@@ -1432,9 +1432,20 @@
+ static int hostapd_ctrl_iface_reload_wpa_psk(struct hostapd_data *hapd)
+ {
+ 	struct hostapd_bss_config *conf = hapd->conf;
++	struct hostapd_wpa_psk **last = &conf->ssid.wpa_psk;
++	struct hostapd_wpa_psk *own = NULL;
+ 	int err;
+ 
++	/* The keys of wpa_psk_file are put in front of it */
++	if (conf->ssid.wpa_psk_set && *last) {
++		while ((*last)->next)
++			last = &(*last)->next;
++		own = *last;
++		*last = NULL;
++	}
++
+ 	hostapd_config_clear_wpa_psk(&conf->ssid.wpa_psk);
++	conf->ssid.wpa_psk = own;
+ 
+ 	err = hostapd_setup_wpa_psk(conf);
+ 	if (err < 0) {
