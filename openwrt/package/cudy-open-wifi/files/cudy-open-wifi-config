@@ -28,7 +28,8 @@ function channel(band) {
 function htmode(band) {
 	let mode = boot[`ap_mode_${band}`] ?? 'auto';
 	let width = +((band == '5g' ? boot.wide_width_5g : null) ?? boot[`width_${band}`] ?? 20);
-	// the open driver has not run wider; 165 has no neighbour to pair with
+	// 160 mhz needs a country that allows it without radar detection: left to the
+	// user, in luci. 165 has no neighbour to pair with
 	let widest = band == '2g' || channel(band) == 165 ? 20 : 80;
 	if (width > widest)
 		width = widest;

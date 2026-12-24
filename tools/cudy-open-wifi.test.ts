@@ -150,7 +150,7 @@ describe("who has the radios", () => {
 		const r = new Router();
 		r.boot();
 		expect(r.s.calls().find((c) => c.startsWith("insmod b43-next")))
-			.toBe("insmod b43-next ax_tx=1 buses=3 ax_mac=02:00:00:00:00:12,02:00:00:00:00:13");
+			.toBe("insmod b43-next ax_tx=1 buses=3 be_aps=4 be_160=1 ax_mac=02:00:00:00:00:12,02:00:00:00:00:13");
 		expect(r.get("wireless.open5g.path")).toBe("platform/ubus/90000000.vpcie/bcmn0:3");
 		expect(r.get("wireless.open2g.path")).toBe("platform/ubus/98000000.vpcie/bcmn1:3");
 		expect(r.driver()).toBe("open");

@@ -154,7 +154,8 @@ run() {
 	load cmac || fail cmac
 	load mac80211 || fail mac80211
 	load cudy-wlan-setup "units=$mask" || fail cudy-wlan-setup
-	load b43-next ax_tx=1 "buses=$mask" "ax_mac=$mac_5g,$mac_2g" || fail b43-next
+	# guest networks and 160 mhz for whoever sets them up; off in the driver by default
+	load b43-next ax_tx=1 "buses=$mask" be_aps=4 be_160=1 "ax_mac=$mac_5g,$mac_2g" || fail b43-next
 	for band in $bands; do
 		set_path "$band" || fail "no $band radio"
 	done
