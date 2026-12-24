@@ -1,0 +1,210 @@
+#!/bin/sh
+# An update keeps the overlay, so a package upgraded by hand would hide the one
+# of every later image. 80_mount_root runs this on the bare image, before the
+# overlay is mounted. On the first boot of another version than the last one:
+# - files that hide a file of the image move to shadowed/<last version>,
+#   except below /etc and /root and those of packages the image does not have
+# - the apk database takes the image's entries for the image's packages
+# Booting <last version> again moves its files back, so a trial can be undone;
+# the version after next drops them. Every step can be cut and run again: the
+# version file changes only when the files of the last version are put away.
+IMG=/
+D=/overlay/owrt25
+U=$D/upper
+S=$D/shadowed
+T=/tmp/.cudy-tidy
+DB="lib/apk/db/installed lib/apk/db/scripts.tar.gz lib/apk/db/triggers etc/apk/world"
+
+say() { echo "cudy66: $*" > /dev/kmsg 2>/dev/null; }
+
+record() { # current, previous, what is left to do
+	echo "$*" > "$D/version.new" && sync && mv -f "$D/version.new" "$D/version" && sync
+}
+
+in_image() { [ -e "$IMG/$1" ] || [ -L "$IMG/$1" ]; }
+
+# $1: from, $2: to, $3: path
+move() {
+	case "$3" in */*) mkdir -p "$2/${3%/*}" || return 1 ;; esac
+	mv -f "$1/$3" "$2/$3"
+}
+
+files_in() { (cd "$1" 2>/dev/null && find . ! -type d | sed 's,^\./,,'); }
+
+# what the image does not have but the overlay's database does: names in
+# $T/extra, their files in $T/owned, their entries in $T/entries
+extras() {
+	: > "$T/extra"
+	echo / > "$T/owned"
+	: > "$T/entries"
+	[ -f "$U/lib/apk/db/installed" ] || return 0
+	awk -v t="$T" -v u="$U" 'BEGIN { RS = ""; FS = "\n" }
+	{
+		name = dir = ""; n = here = 0
+		for (i = 1; i <= NF; i++) {
+			v = substr($i, 3)
+			if ($i ~ /^P:/) name = v
+			else if ($i ~ /^F:/) dir = v == "" ? "" : v "/"
+			else if ($i ~ /^R:/) f[++n] = dir v
+		}
+	}
+	pass == 1 { image[name] = 1; next }
+	name in image { next }
+	{
+		# a package of an older image whose files went with it is not installed
+		for (i = 1; i <= n && !here; i++) {
+			here = (getline line < (u "/" f[i])) >= 0
+			close(u "/" f[i])
+		}
+		if (n && !here) next
+		print name > (t "/extra")
+		print $0 "\n" > (t "/entries")
+		for (i = 1; i <= n; i++) print f[i] > (t "/owned")
+	}' pass=1 "$IMG/lib/apk/db/installed" pass=2 "$U/lib/apk/db/installed"
+}
+
+put_away() { # to
+	local f p n=0
+	(cd "$U" 2>/dev/null && find . -path ./etc -prune -o -path ./root -prune -o -path ./lib/apk/db -prune -o ! -type d -print) |
+		sed 's,^\./,,' | grep -vxFf "$T/owned" > "$T/found"
+	while IFS= read -r f; do
+		in_image "$f" || continue
+		move "$U" "$1" "$f" || return 1
+		p=$f
+		while case "$p" in */*) true ;; *) false ;; esac; do
+			p=${p%/*}
+			rmdir "$U/$p" 2>/dev/null || break
+		done
+	done < "$T/found"
+
+	# a directory made by a package may be opaque: what is still not visible
+	# through it goes back
+	files_in "$1" > "$T/found"
+	[ -s "$T/found" ] || return 0
+	mount -t overlay -o "ro,lowerdir=$U:$IMG" overlayfs:/tidy /mnt 2>/dev/null || {
+		bring_back "$1"
+		say "cannot check the overlay, files that hide the image's stay"
+		return 0
+	}
+	while IFS= read -r f; do
+		if [ -e "/mnt/$f" ] || [ -L "/mnt/$f" ]; then
+			n=$((n + 1))
+			echo "$f"
+		else
+			echo "$f" >> "$T/back"
+		fi
+	done < "$T/found" > "$D/shadowed.log"
+	umount /mnt
+	[ ! -f "$T/back" ] || while IFS= read -r f; do
+		move "$1" "$U" "$f" || return 1
+		say "/$f of the image stays hidden, its directory was replaced"
+	done < "$T/back"
+	say "$n files that hid those of version $new are now in $1 (list: $D/shadowed.log)"
+}
+
+bring_back() { # from
+	local f
+	files_in "$1" > "$T/found"
+	while IFS= read -r f; do
+		move "$1" "$U" "$f" || return 1
+	done < "$T/found"
+	rm -rf "$1"
+}
+
+save_db() { # to
+	local f
+	[ -f "$U/lib/apk/db/installed" ] || return 0
+	rm -rf "$1.new"
+	for f in $DB; do
+		[ -f "$U/$f" ] || continue
+		mkdir -p "$1.new/${f%/*}" && cp -p "$U/$f" "$1.new/$f" || return 1
+	done
+	sync
+	rm -rf "$1"
+	mv "$1.new" "$1"
+}
+
+# $1/$2, or the image's when $1 has none
+db() { if [ -f "$1/$2" ]; then echo "$1/$2"; else echo "$IMG/$2"; fi; }
+
+# the image's packages as $base has them, the other ones as they are now
+merge_db() {
+	local base=$IMG f
+	[ -d "$S/$new.db" ] && base=$S/$new.db
+	[ -f "$U/lib/apk/db/installed" ] || return 0
+	if [ ! -s "$T/extra" ] && [ "$base" = "$IMG" ]; then
+		for f in $DB; do rm -f "$U/$f"; done
+		return 0
+	fi
+	# an image package replaced by another one (dnsmasq by dnsmasq-full) stays out
+	awk -v t="$T" 'BEGIN { RS = ""; FS = "\n" }
+	pass == 1 { owned[$1] = 1; next }
+	{
+		name = dir = ""; clash = 0
+		for (i = 1; i <= NF; i++) {
+			v = substr($i, 3)
+			if ($i ~ /^P:/) name = v
+			else if ($i ~ /^F:/) dir = v == "" ? "" : v "/"
+			else if ($i ~ /^R:/ && (dir v) in owned) clash = 1
+		}
+	}
+	pass == 2 { image[name] = 1; next }
+	pass == 3 { had[name] = 1; next }
+	!(name in image) || clash && !(name in had) { next }
+	{ print name > (t "/names"); print $0 "\n" }' \
+		pass=1 RS="\n" "$T/owned" pass=2 RS="" "$IMG/lib/apk/db/installed" \
+		pass=3 "$U/lib/apk/db/installed" pass=4 "$base/lib/apk/db/installed" > "$T/installed" || return 1
+	cat "$T/entries" >> "$T/installed"
+
+	awk 'function name(l) { sub(/[=<>~@].*/, "", l); return l }
+	pass == 1 { image[$0] = 1; next }
+	pass == 2 { extra[$0] = 1; next }
+	pass == 3 && (name($0) in image) || pass == 4 && (name($0) in extra)' \
+		pass=1 "$T/names" pass=2 "$T/extra" pass=3 "$(db "$base" etc/apk/world)" pass=4 "$(db "$U" etc/apk/world)" > "$T/world" || return 1
+
+	mkdir "$T/scripts"
+	for f in "$base" "$U"; do
+		tar -xzf "$(db "$f" lib/apk/db/scripts.tar.gz)" -C "$T/scripts" || return 1
+	done
+	(cd "$T/scripts" && tar -czf ../scripts.tar.gz -- *) || return 1
+	cat "$(db "$base" lib/apk/db/triggers)" "$(db "$U" lib/apk/db/triggers)" | sort -u > "$T/triggers"
+
+	for f in $DB; do
+		mkdir -p "$U/${f%/*}" && cp "$T/${f##*/}" "$U/$f.new" || return 1
+	done
+	sync
+	for f in $DB; do mv -f "$U/$f.new" "$U/$f" || return 1; done
+}
+
+tidy() {
+	local cur='' prev='' todo='' d
+	[ ! -f "$D/version" ] || read -r cur prev todo < "$D/version"
+	if [ ! -d "$U" ]; then
+		mkdir -p "$D" && record "$new" -
+		return
+	fi
+	[ "$cur" != "$new" ] || [ -n "$todo" ] || [ -d "$S/$new" ] || return 0
+	extras || return 1
+	if [ "$cur" != "$new" ]; then
+		prev=${cur:-unknown}
+		put_away "$S/$prev" && save_db "$S/$prev.db" || return 1
+		record "$new" "$prev" todo || return 1
+		todo=todo
+	fi
+	[ ! -d "$S/$new" ] || bring_back "$S/$new" || return 1
+	[ -z "$todo" ] || {
+		merge_db || return 1
+		sync
+	}
+	for d in "$S"/*; do
+		case "${d##*/}" in "$prev" | "$prev.db") ;; *) rm -rf "$d" ;; esac
+	done
+	record "$new" "$prev"
+}
+
+new=$(sed -n 's/^version=//p' /etc/cudy-release)
+[ -n "$new" ] || exit 0
+rm -rf "$T"
+mkdir -p "$T"
+tidy || say "could not finish tidying the overlay for version $new, the next boot tries again"
+rm -rf "$T"
