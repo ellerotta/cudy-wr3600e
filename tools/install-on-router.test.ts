@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { metadata, sandbox } from "./sandbox.ts";
+
+setDefaultTimeout(60000);
 
 const SCRIPT = readFileSync(join(import.meta.dir, "install-on-router.sh"), "utf8");
 

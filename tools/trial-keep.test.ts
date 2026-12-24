@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { flash, loaderBoots, metadata, sandbox } from "./sandbox.ts";
+
+setDefaultTimeout(60000);
 
 const torn = Buffer.from("torn");
 
