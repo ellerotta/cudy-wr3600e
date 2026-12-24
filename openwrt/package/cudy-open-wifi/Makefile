@@ -15,7 +15,8 @@ FW_DIR:=$(PKG_BUILD_DIR)/firmware
 define KernelPackage/cudy-open-wifi
   SUBMENU:=Wireless Drivers
   TITLE:=Open mac80211 driver of the BCM6764 radios (b43-next)
-  DEPENDS:=@TARGET_bcm6764 +kmod-cudy-mac80211 +kmod-cudy-ethernet +kmod-cudy-wifi-compat +cudy-wifi-boot +wifi-scripts +jsonfilter
+  DEPENDS:=@TARGET_bcm6764 +kmod-cudy-mac80211 +kmod-cudy-ethernet +kmod-cudy-wifi-compat +cudy-wifi-boot +wifi-scripts +jsonfilter \
+	+@DRIVER_11BE_SUPPORT
   FILES:=$(PKG_BUILD_DIR)/b43-next/b43-next.ko $(PKG_BUILD_DIR)/setup/cudy-wlan-setup.ko
 endef
 
