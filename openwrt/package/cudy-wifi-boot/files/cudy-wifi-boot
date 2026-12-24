@@ -503,6 +503,9 @@ restart_ap() {
 	local power cac=1
 	load_band "$1" || return 1
 	shutdown_ap "$band" "$dev" && stop_hostapd "$band" || return 1
+	# the driver sets an ap up when hostapd changes the interface to one: of an
+	# interface that still is one it refuses the beacon
+	iw dev "$dev" set type managed || return 1
 	power=$(cat "$state/power_$band" 2>/dev/null) || power=$tx_power
 	run_hostapd "$power" || return 1
 	if [ "$(linux_country)" != "$country" ] ||

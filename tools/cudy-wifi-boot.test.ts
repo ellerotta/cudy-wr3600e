@@ -76,6 +76,7 @@ esac`,
 "reg get") printf 'global\\ncountry %s: DFS-UNSET\\n\\t(5170 - 5330 @ 160), (N/A, 20), (N/A)\\n' "$(cat $F/country)" ;;
 "dev wl0 info") echo 'wiphy 0' ;;
 "dev wl1 info") echo 'wiphy 1' ;;
+"dev "*" set type managed") rm -f $F/ap_$2 ;;
 "phy phy"*)
 	for c in 1 2 3 4 5 6 7 8 9 10 11 12 13; do echo "* $((2407 + 5 * c)) MHz [$c]"; done
 	for c in 36 40 44 48; do
@@ -91,6 +92,9 @@ esac`,
 	hostapd: `for conf; do :; done
 d=$(sed -n 's/^interface=//p' $conf)
 echo "hostapd $d" >> $F/calls
+# the vendor driver takes no beacon of an interface that already was an ap
+[ ! -e $F/ap_$d ] || exit 1
+: > $F/ap_$d
 [ ! -e $F/knobs/hostapd_$d ] || exit 1
 b=5g; [ "$d" = wl0 ] || b=2g
 sh -c 'trap "rm -rf $1/proc/$$; exit 0" TERM; while :; do ${SLEEP} 0.02; done' hostapd $F > /dev/null 2>&1 < /dev/null &
