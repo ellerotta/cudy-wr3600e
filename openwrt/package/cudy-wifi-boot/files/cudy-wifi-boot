@@ -674,6 +674,7 @@ armed=0
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
 
+phase 'Checking the settings'
 cp /etc/config/cudy_wifi_boot "$state/"
 started_settings
 case "$country" in [A-Z][A-Z]) ;; *) echo 'Invalid Wi-Fi country code' >&2; exit 1 ;; esac
