@@ -1,33 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-
-const SCRIPT = readFileSync(join(import.meta.dir, "../openwrt/files/usr/bin/update-from-release.sh"), "utf8");
+import { flash, metadata, sandbox } from "./sandbox.ts";
 
 function router(otherBlock: boolean) {
-	const f = mkdtempSync(join(tmpdir(), "ufr-"));
-	const dir = (p: string) => mkdirSync(join(f, p), { recursive: true });
-	const put = (p: string, body: string | Uint8Array, mode?: number) => {
-		writeFileSync(join(f, p), body);
-		if (mode) chmodSync(join(f, p), mode);
-	};
-	for (const d of ["proc/device-tree", "proc/self", "proc/bootstate", "dev", "tmp", "bin", "usr/share/cudy", "img"]) dir(d);
+	const s = sandbox("ufr-");
+	const { f, put, calls } = s;
+	flash(s, metadata(1), metadata(1));
 	put("proc/device-tree/model", "Broadcom BCM96764/R82\0");
 	put("proc/bootstate/reset_reason", "ffffffff\n");
 	put("proc/bootstate/reset_reason_word", "1d350101\n");
 	put("proc/bootstate/reset_status", "0\n");
 	put("tmp/.cudy-rootdev", "/dev/ubiblock0_4\n");
 	["cudy66_data", "metadata1", "metadata2", "bootfs1", "rootfs1", "bootfs2", "rootfs2", "uboot1", "uboot2"].forEach((n, i) => {
-		dir(`sys/class/ubi/ubi0_${i}`);
 		put(`sys/class/ubi/ubi0_${i}/name`, `${n}\n`);
 		put(`sys/class/ubi/ubi0_${i}/usable_eb_size`, "126976\n");
 		put(`sys/class/ubi/ubi0_${i}/reserved_ebs`, "200\n");
-		put(`dev/ubi0_${i}`, "");
+		if (i < 1 || i > 2) put(`dev/ubi0_${i}`, "");
 	});
-	put("dev/ubi0_1", "COMMITTED=1\0");
-	put("dev/ubi0_2", "COMMITTED=1\0");
 	put("dev/ubiblock0_4", "");
 	if (otherBlock) put("dev/ubiblock0_6", "");
 	put("img/bootfs.itb", "\xd0\x0d\xfe\xed....Broadcom BCM96764/R82\0....");
@@ -47,23 +38,12 @@ mkdir -p "$t/etc" "$t/usr/sbin" "$t/lib/preinit" "$t/usr/share/cudy"
 echo version=9.9.9 > "$t/etc/cudy-release"
 `, 0o755);
 	put("bin/umount", "#!/bin/sh\nexit 0\n", 0o755);
-	put("bin/ubiupdatevol", `#!/bin/sh\necho "ubiupdatevol \${1##*/}" >> ${f}/calls\ncp "$2" "$1"\n`, 0o755);
-	if (!Bun.which("sha256sum")) put("bin/sha256sum", '#!/bin/sh\nexec shasum -a 256 "$@"\n', 0o755);
-	put("bin/sync", "#!/bin/sh\nexit 0\n", 0o755);
-	const script = SCRIPT
-		.replace(/(-b|! -b) "\$UBIBLK"/g, (_, op) => `${op === "-b" ? "-e" : "! -e"} "$UBIBLK"`)
-		.replace(/\/(proc|sys|tmp)\//g, `${f}/$1/`)
-		.replace(/([ "=(])\/dev\//g, `$1${f}/dev/`)
-		.replace(/\/usr\/share\/cudy/g, `${f}/usr/share/cudy`);
-	put("ufr.sh", script);
-	const run = (env: Record<string, string>) => {
-		const p = Bun.spawnSync(["sh", join(f, "ufr.sh"), join(f, "img/bootfs.itb"), join(f, "img/rootfs.sq")], {
-			env: { PATH: `${join(f, "bin")}:${process.env.PATH}`, UPD66_DETACHED: "1", REBOOT: "no", ...env },
-		});
-		return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() };
-	};
-	const calls = () => (existsSync(join(f, "calls")) ? readFileSync(join(f, "calls"), "utf8").trim().split("\n") : []);
-	return { f, run, calls };
+	s.image("usr/bin/update-from-release.sh", (t) => t.replace(/-b "\$UBIBLK"/g, '-e "$UBIBLK"'));
+	const run = (env: Record<string, string>) =>
+		s.run(["sh", s.at("usr/bin/update-from-release.sh"), s.at("img/bootfs.itb"), s.at("img/rootfs.sq")], { UPD66_DETACHED: "1", REBOOT: "no", ...env });
+	const slots = () => [1, 2].map((n) => /COMMITTED=([12])/.exec(readFileSync(join(f, `dev/ubi0_${n}`), "latin1"))?.[1]);
+	const armed = () => readFileSync(join(f, "proc/bootstate/reset_reason"), "utf8").trim() === "1";
+	return { f, put, run, calls, slots, armed };
 }
 
 describe("update-from-release.sh and the other slot's ubiblock", () => {
@@ -95,5 +75,50 @@ describe("update-from-release.sh and the other slot's ubiblock", () => {
 		expect(res.code).toBe(0);
 		expect(r.calls().filter((c) => c.startsWith("ubiblock"))).toEqual([]);
 		expect(existsSync(join(r.f, "dev/ubiblock0_6"))).toBe(true);
+	});
+});
+
+describe("update-from-release.sh and the committed slot", () => {
+	test("without COMMIT it is a trial: the metadata stays and the one-time boot is armed", () => {
+		const r = router(true);
+		expect(r.run({}).code).toBe(0);
+		expect(r.slots()).toEqual(["1", "1"]);
+		expect(r.armed()).toBe(true);
+	});
+	test("COMMIT=yes commits the new slot in both copies", () => {
+		const r = router(true);
+		expect(r.run({ COMMIT: "yes" }).code).toBe(0);
+		expect(r.slots()).toEqual(["2", "2"]);
+		expect(r.armed()).toBe(false);
+	});
+	test("nothing is written during a trial boot, with COMMIT=yes neither", () => {
+		for (const trial of [true, false]) {
+			const r = router(true);
+			r.put("dev/ubi0_1", metadata(2));
+			r.put("dev/ubi0_2", metadata(2));
+			if (trial) r.put("tmp/cudy-trial", "1\n");
+			expect(r.run({ COMMIT: "yes" }).code).toBe(1);
+			expect(r.calls()).toEqual([]);
+		}
+	});
+	test("copies that differ are repaired from the one the loader reads, then the update goes on", () => {
+		for (const [copy1, copy2, fixed] of [[metadata(1), metadata(2), "ubi0_2"], ["torn", metadata(1), "ubi0_1"]] as const) {
+			const r = router(true);
+			r.put("dev/ubi0_1", copy1);
+			r.put("dev/ubi0_2", copy2);
+			expect(r.run({ DRYRUN: "1" }).code).toBe(0);
+			expect(r.calls().filter((c) => c.startsWith("ubiupdatevol"))).toEqual([]);
+			expect(r.run({}).code).toBe(0);
+			expect(r.calls().filter((c) => c.startsWith("ubiupdatevol"))).toEqual([`ubiupdatevol ${fixed}`, "ubiupdatevol ubi0_5", "ubiupdatevol ubi0_6"]);
+			expect(r.slots()).toEqual(["1", "1"]);
+			expect(r.armed()).toBe(true);
+		}
+	});
+	test("two bad copies: nothing is written", () => {
+		const r = router(true);
+		r.put("dev/ubi0_1", "torn");
+		r.put("dev/ubi0_2", "torn");
+		expect(r.run({}).code).toBe(1);
+		expect(r.calls()).toEqual([]);
 	});
 });

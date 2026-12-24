@@ -16,8 +16,10 @@ What it does, step by step:
   4. copies the bootfs and rootfs images to the router;
   5. writes them into that slot (UBI volumes bootfsN / rootfsN) with the stock
      ubiupdatevol and verifies the readback checksum;
-  6. makes that slot the boot slot (bcm_bootstate +N), or with --no-commit
-     boots it once only, and reboots.
+  6. reboots into that slot once, as a trial: the factory slot stays
+     committed, and every reset after that returns to it until you keep the
+     new firmware from the banner in LuCI or with "cudy-trial-keep --yes".
+     Left alone, the trial goes back by itself 15 minutes after boot.
 
 The running (factory) slot, the bootloader (loader, u-boot) and the board data
 (bdinfo) are never written. Rollback: --to-stock from the new firmware. A
@@ -28,10 +30,10 @@ ssh-keygen). Linux and macOS work; on Windows the password prompt echoes.
 
 Usage:
     bun cudy-install.ts --router 192.168.10.1 --password 'WebUiPassword' \\
-        --no-commit cudy-wr3600-sysupgrade-X.Y.Z.tar
+        cudy-wr3600-sysupgrade-X.Y.Z.tar
 
     bun cudy-install.ts --router 192.168.10.1 --password 'WebUiPassword' \\
-        --no-commit cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq
+        cudy-wr3600-bootfs-r82.itb cudy-wr3600-rootfs.sq
         (the two images as separate files; the bootfs must be the one for
         this board: r77 WR3600, r69 WR3600H, r82 WR3600E. From the tar the
         installer takes the bootfs of the board it finds)
@@ -46,12 +48,10 @@ Usage:
     bun cudy-install.ts ... --slot N
         (only accepted when N is the slot the stock firmware does NOT run from)
 
-    bun cudy-install.ts ... --no-commit
-        (boot the new firmware ONCE for a trial: the factory slot stays
-        committed, the loader boots the new slot on the next reboot only and
-        every reset after that returns to the factory slot. Keep it with
-        "cudy-trial-keep --yes" on the new firmware. Use this for the very
-        first try.)
+    bun cudy-install.ts ... --commit
+        (no trial: make the new slot the boot slot (bcm_bootstate +N) before
+        it ever booted. If it does not start, only UART or Cudy's recovery
+        brings the router back)
 
     bun cudy-install.ts --to-stock [--root-password PW] [--force]
         (the router runs THIS firmware: make the factory slot the boot slot)`;
@@ -307,6 +307,27 @@ cap2=$(( $(cat $d/usable_eb_size) * $(cat $d/reserved_ebs) ))
 [ "$cap2" -ge "$need" ] || { echo "TOOSMALL $cap2"; exit 1; }
 echo "GREW $cap $cap2"
 `;
+
+/** The first boot makes the settings volume, 34 LEB at least (80_mount_root);
+ * without room for it the settings would live in RAM. */
+export const SETTINGS_LEBS = 34;
+export const ROOM_SH = (vols: (readonly [string, number])[]) => `
+grep -qx cudy66_data /sys/class/ubi/ubi0_*/name 2>/dev/null && { echo "HAVE"; exit 0; }
+left=$(cat /sys/class/ubi/ubi0/avail_eraseblocks)
+for x in ${vols.map(([vol, need]) => `${vol.split("_").pop()}:${need}`).join(" ")}; do
+	d=/sys/class/ubi/ubi0_\${x%:*}; leb=$(cat $d/usable_eb_size)
+	add=$(( (\${x#*:} + leb - 1) / leb - $(cat $d/reserved_ebs) ))
+	[ "$add" -le 0 ] || left=$((left - add))
+done
+echo "LEFT $left"
+`;
+async function settingsRoom(ssh: Ssh, vols: (readonly [string, number])[]) {
+	const out = (await ssh.run(ROOM_SH(vols), false)).stdout.trim();
+	if (out === "HAVE") return;
+	const left = Number(/^LEFT (-?\d+)$/.exec(out)?.[1] ?? die(`cannot read the free flash space (${out}). Nothing was written.`));
+	if (left < SETTINGS_LEBS)
+		die(`only ${left} free eraseblocks would be left and the settings volume needs ${SETTINGS_LEBS}: settings would live in RAM. Nothing was written.`);
+}
 
 /** Grow the UBI volume behind /dev/ubi0_N so `need` bytes fit (or, with
  * apply=false, only check that it can be grown). */
@@ -615,11 +636,11 @@ function whichOrDie(deps: Deps, prog: string) {
 // ---------------------------------------------------------------------------
 export type Args = {
 	bootfs?: string; rootfs?: string; boardBootfs?: Map<string, string>; router: string; password?: string; slot?: number;
-	noCommit: boolean; sshOnly: boolean; dryRun: boolean; key?: string; skipSshSetup: boolean;
+	commit: boolean; sshOnly: boolean; dryRun: boolean; key?: string; skipSshSetup: boolean;
 	toStock: boolean; rootPassword: string; force: boolean; help: boolean;
 };
 
-const USAGE = "usage: cudy-install.ts [-h] [--router ROUTER] [--password PASSWORD] [--slot {1,2}] [--no-commit]\n" +
+const USAGE = "usage: cudy-install.ts [-h] [--router ROUTER] [--password PASSWORD] [--slot {1,2}] [--commit]\n" +
 	"                       [--ssh-only] [--dry-run] [--key KEY] [--skip-ssh-setup] [--to-stock]\n" +
 	"                       [--root-password ROOT_PASSWORD] [--force] [bootfs rootfs | sysupgrade.tar]";
 const OPTIONS = `
@@ -627,7 +648,7 @@ options:
   --router ROUTER       stock LAN address (default 192.168.10.1)
   --password PASSWORD   stock web UI admin password (asked if omitted)
   --slot {1,2}          slot to write; must be the slot the stock firmware is NOT running from (the default)
-  --no-commit           boot the new slot once (trial): the factory slot stays committed, every later reset returns to it
+  --commit              no trial: make the new slot the boot slot at once (default: boot it once, every later reset returns to the factory slot)
   --ssh-only            only enable root SSH and exit
   --dry-run             run every preflight check and print the plan; copy, resize and write nothing
   --key KEY             use this private key instead of generating one
@@ -644,7 +665,7 @@ export function parseCli(argv: string[]): Args {
 			args: argv, allowPositionals: true, strict: true,
 			options: {
 				router: { type: "string", default: "192.168.10.1" }, password: { type: "string" },
-				slot: { type: "string" }, "no-commit": { type: "boolean", default: false },
+				slot: { type: "string" }, commit: { type: "boolean", default: false },
 				"ssh-only": { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false },
 				key: { type: "string" }, "skip-ssh-setup": { type: "boolean", default: false },
 				"to-stock": { type: "boolean", default: false }, "root-password": { type: "string", default: "12345678" },
@@ -660,7 +681,7 @@ export function parseCli(argv: string[]): Args {
 		die(`${USAGE}\ncudy-install.ts: error: argument --slot: invalid choice: '${o.slot}' (choose from 1, 2)`, 2);
 	return {
 		bootfs: pos[0], rootfs: pos[1], router: o.router!, password: o.password,
-		slot: o.slot === undefined ? undefined : Number(o.slot), noCommit: o["no-commit"]!, sshOnly: o["ssh-only"]!,
+		slot: o.slot === undefined ? undefined : Number(o.slot), commit: o.commit!, sshOnly: o["ssh-only"]!,
 		dryRun: o["dry-run"]!, key: o.key, skipSshSetup: o["skip-ssh-setup"]!, toStock: o["to-stock"]!,
 		rootPassword: o["root-password"]!, force: o.force!, help: o.help!,
 	};
@@ -807,10 +828,11 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 			writeGuard(target, running, vol);
 			await growVolume(ssh, vol, size, false);
 		}
+		await settingsRoom(ssh, [[bvol, bootSize], [rvol, rootSize]]);
 		say(`dry run: would write slot ${target}: ${bvol} <- ${basename(bootfs)} (${bootSize} bytes), ${rvol} <- ${basename(a.rootfs!)} (${rootSize} bytes)`);
-		say(a.noCommit
-			? `dry run: then boot slot ${target} ONCE (slot ${running} stays committed) and reboot`
-			: `dry run: then commit slot ${target} (bcm_bootstate +${target}) and reboot`);
+		say(a.commit
+			? `dry run: then commit slot ${target} (bcm_bootstate +${target}) and reboot`
+			: `dry run: then boot slot ${target} ONCE (slot ${running} stays committed) and reboot`);
 		return say("dry run: nothing was copied or written");
 	}
 
@@ -833,6 +855,7 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 	// /dev/ubi0_4". UBI can grow a volume in place and the stock firmware
 	// ships ubirsvol, so do that first - before anything is written, so a
 	// router that has no free eraseblocks is left exactly as it was.
+	await settingsRoom(ssh, [[bvol, bootSize], [rvol, rootSize]]);
 	for (const [vol, size] of [[bvol, bootSize], [rvol, rootSize]] as const) {
 		writeGuard(target, running, vol);
 		await growVolume(ssh, vol, size, true);
@@ -853,7 +876,7 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 	say("written and verified");
 
 	// ---- 6: boot slot ------------------------------------------------------
-	if (a.noCommit) {
+	if (!a.commit) {
 		// One-time boot, done by the loader (Broadcom TPL, get_fit_load_vol_id):
 		// the factory slot stays COMMITTED and the boot reason gets ACTIVATE (1);
 		// on the next reset the TPL boots the NON-committed slot once and clears
@@ -877,7 +900,10 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 		"(password 12345678), address 192.168.10.1 over Wi-Fi.\n" +
 		"    Plug your internet cable into the WAN port; the LAN ports and Wi-Fi are the\n" +
 		"    home network (192.168.10.1/24). Settings and Wi-Fi: LuCI at\n" +
-		"    http://192.168.10.1 (root / 12345678 - change it).");
+		"    http://192.168.10.1 (root, no password until you set one).");
+	if (!a.commit)
+		say(`This is a trial: 15 minutes after boot the router goes back to slot ${running} unless you keep it,\n` +
+			"    with the button in LuCI or cudy-trial-keep --yes over SSH.");
 }
 
 export async function main(argv: string[], deps: Deps = realDeps): Promise<number> {

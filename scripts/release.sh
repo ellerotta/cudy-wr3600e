@@ -103,9 +103,9 @@ rootfs for all three and a bootfs per board (\`cudy-wr3600-bootfs-r77.itb\`,
 \`-r69.itb\`, \`-r82.itb\`), all in \`$tar\`. Every installer takes the
 bootfs of the board it runs on and refuses another board's. The WR3600 and
 WR3600H images are untested on this series. From stock, install with
-\`cudy-install.ts --no-commit\` from the tagged source. A router on an
+\`cudy-install.ts\` from the tagged source. A router on an
 OpenWrt 25.12 image of ours takes the tar through LuCI's "Flash new
-firmware" or \`sysupgrade\`, as a one-time trial boot. From the 24.10 images
+firmware" or \`sysupgrade\`. Both are a one-time trial boot until you keep it. From the 24.10 images
 (v0.1.x) use the two files with \`COMMIT=no update-from-release.sh\`, see
 INSTALL.md.
 

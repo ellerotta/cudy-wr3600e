@@ -13,25 +13,27 @@
 # version of this script tried exactly that and died with
 # "UBI_IOCVOLUP: Device or resource busy" (verified on hardware). So the new
 # images go into the OTHER slot, which is idle, are verified by reading them
-# back, the bootloader metadata is pointed at that slot and the board reboots.
-# The slot we were running from stays untouched and becomes the fallback.
+# back, and the board boots that slot once, as a trial: the slot we were
+# running from stays untouched and committed, so any reset returns to it until
+# "cudy-trial-keep --yes" on the new firmware. COMMIT=yes points the bootloader
+# metadata at the new slot at once, untested.
 #
 # The factory firmware normally sits in the other slot. Overwriting it erases
 # the "return to stock" rollback, so the script refuses unless FORCE=1 is given
 # (and then says so loudly).
 #
 # Variables: DRYRUN=1 (plan only), FORCE=1 (allow replacing a foreign rootfs),
-#            REBOOT=no (do not reboot at the end), COMMIT=no (trial boot)
+#            REBOOT=no (do not reboot at the end), COMMIT=yes (no trial)
 set -e
 
 DRYRUN=${DRYRUN:-0}
 FORCE=${FORCE:-0}
 REBOOT=${REBOOT:-yes}
-META_DIR=${META_DIR:-/usr/share/cudy}
-COMMIT=${COMMIT:-yes}
+COMMIT=${COMMIT:-no}
 BOOTSTATE_KO=${BOOTSTATE_KO:-/lib/modules/$(uname -r)/cudy-bootstate.ko}
 BS=/proc/bootstate
 LEB=126976
+. /usr/share/cudy/metadata.sh
 
 kmsg() { echo "update-from-release: $*" > /dev/kmsg 2>/dev/null || true; }
 say() { echo "==> $*"; kmsg "$*"; }
@@ -148,30 +150,28 @@ blk_down() {
 	BLK_MADE=
 }
 
-meta() { head -c 1280 "/dev/ubi0_$1" 2>/dev/null | tr '\000' '\n' | sed -n 's/^.*COMMITTED=\([12]\).*$/\1/p' | head -n1; }
 committed_is_running() {
-	m1=$(meta 1)
-	m2=$(meta 2)
-	[ -n "$m1" ] || die "metadata copy 1 unreadable"
-	[ "$m1" = "$m2" ] || die "metadata copies differ ('$m1'/'$m2')"
-	[ "$m1" = "$RUN" ] || die "running slot $RUN but slot $m1 is COMMITTED (a trial boot?); a trial never writes the committed slot"
+	cudy_meta_read
+	[ -n "$META" ] || die "neither metadata copy is readable"
+	[ "$META" = "$RUN" ] || die "running slot $RUN but slot $META is COMMITTED (a trial boot?); the committed slot is never written"
 }
+for v in 1 2 3 4 5 6 7 8; do
+	n=$(cat "/sys/class/ubi/ubi0_$v/name" 2>/dev/null || true)
+	case "$v:$n" in
+	1:metadata1 | 2:metadata2 | 3:bootfs1 | 4:rootfs1 | 5:bootfs2 | 6:rootfs2 | 7:uboot1 | 8:uboot2) ;;
+	*) die "unexpected UBI layout: ubi0_$v is '$n'" ;;
+	esac
+done
+[ ! -e /tmp/cudy-trial ] || die "/tmp/cudy-trial exists: this boot is a trial boot; keep or leave it first"
+committed_is_running
+[ "$META1" = "$META2" ] || say "the metadata copies differ ('$META1'/'$META2'), the loader boots slot $META; the other copy is repaired before anything is written"
 if [ "$COMMIT" = no ]; then
-	for v in 1 2 3 4 5 6 7 8; do
-		n=$(cat "/sys/class/ubi/ubi0_$v/name" 2>/dev/null || true)
-		case "$v:$n" in
-		1:metadata1 | 2:metadata2 | 3:bootfs1 | 4:rootfs1 | 5:bootfs2 | 6:rootfs2 | 7:uboot1 | 8:uboot2) ;;
-		*) die "unexpected UBI layout: ubi0_$v is '$n'" ;;
-		esac
-	done
-	committed_is_running
-	[ ! -e /tmp/cudy-trial ] || die "/tmp/cudy-trial exists: this boot is a trial boot; keep or leave it first"
 	if [ -e "$BS/reset_reason" ]; then
 		[ -e "$BS/reset_reason_word" ] || die "$BS exists but is not cudy-bootstate's (no reset_reason_word)"
 	else
 		[ -f "$BOOTSTATE_KO" ] || die "no $BOOTSTATE_KO (set BOOTSTATE_KO=)"
 	fi
-	say "trial: COMMITTED=$m1 in both copies stays; slot $TGT boots once"
+	say "trial: COMMITTED=$META stays; slot $TGT boots once"
 fi
 
 # ---------------------------------------------------------------------------
@@ -233,8 +233,9 @@ if [ "$UPD66_DETACHED" != 1 ]; then
 fi
 
 command -v ubiupdatevol >/dev/null || die "no ubiupdatevol (ubi-utils)"
-[ "$COMMIT" = no ] || [ -f "$META_DIR/meta-committed$TGT.bin" ] || \
-	die "no bootloader metadata blob at $META_DIR/meta-committed$TGT.bin"
+[ "$COMMIT" = no ] || [ -f "/usr/share/cudy/meta-committed$TGT.bin" ] || \
+	die "no bootloader metadata blob at /usr/share/cudy/meta-committed$TGT.bin"
+cudy_meta_repair || die "the metadata copies differ ('$META1'/'$META2') and could not be repaired; nothing was written to slot $TGT"
 
 # ---------------------------------------------------------------------------
 # Does it fit? The factory rootfs volumes are sized to the factory image
@@ -295,7 +296,7 @@ say "rootfs mounts, reports version $v"
 if [ "$COMMIT" = no ]; then
 	[ -n "$keep" ] || say "WARNING: the new image lacks cudy-trial-keep/77_cudy_trial/meta-committed$TGT.bin; to keep it after the trial: ubiupdatevol /dev/ubi0_1 and /dev/ubi0_2 with meta-committed$TGT.bin"
 	committed_is_running
-	say "metadata untouched: COMMITTED=$m1 in both copies"
+	say "COMMITTED=$META in both metadata copies"
 	if [ ! -e "$BS/reset_reason" ]; then
 		insmod "$BOOTSTATE_KO" || die "insmod $BOOTSTATE_KO failed; nothing armed"
 	fi
@@ -325,9 +326,10 @@ if [ "$COMMIT" = no ]; then
 	say "slot $TGT boots once on the next reset, every reset after that slot $RUN (committed); keep it with: cudy-trial-keep --yes"
 else
 	say "committing slot $TGT"
-	ubiupdatevol /dev/ubi0_1 "$META_DIR/meta-committed$TGT.bin" || die "metadata write failed"
-	ubiupdatevol /dev/ubi0_2 "$META_DIR/meta-committed$TGT.bin" || die "metadata write failed"
-	sync
+	rc=0
+	cudy_meta_commit "$TGT" || rc=$?
+	[ "$rc" != 1 ] || die "metadata write failed; slot $RUN stays committed"
+	[ "$rc" = 0 ] || say "WARNING: metadata copy 2 could not be written; run cudy-trial-keep --yes on the new firmware"
 	say "slot $TGT is now the committed boot slot; the slot we ran from stays as the fallback"
 fi
 

@@ -72,7 +72,7 @@ type Board = "R82" | "R77" | "R69" | "R69port" | "R99";
 function fakeRouter(board: Board = "R82") {
 	const calls: string[] = [];
 	const files = new Map<string, string>();
-	let resetReason = "ffffffff";
+	let resetReason = "ffffffff", room = "LEFT 60";
 	const ok = (stdout = ""): Proc => ({ code: 0, stdout, stderr: "" });
 	const said: string[] = [];
 	const deps: Deps = {
@@ -99,6 +99,7 @@ function fakeRouter(board: Board = "R82") {
 				return ok(`Broadcom BCM96764/${board === "R69port" ? "R77" : board}\n4.19.294\n/usr/sbin/ubiupdatevol\n/usr/bin/bcm_bootstate\nrd_metadata: committed 2 valid 1,2\n` +
 					`sgmii1 ${board === "R69port" || board === "R69" ? "okay" : "disabled"}\n`);
 			if (cmd.includes("CMDLINE")) return ok(probe(6, 2));
+			if (cmd.includes("LEFT $left")) return ok(room);
 			if (cmd.includes("usable_eb_size")) return ok(cmd.includes("apply=1") ? "GREW 1 2" : "WOULDGROW 23363584 24887296");
 			if (cmd.startsWith("sha256sum /tmp/"))
 				return ok(`${files.get("/tmp/bootfs.itb")}  /tmp/bootfs.itb\n${files.get("/tmp/rootfs.sq")}  /tmp/rootfs.sq\n`);
@@ -108,14 +109,14 @@ function fakeRouter(board: Board = "R82") {
 			return ok();
 		},
 	};
-	return { deps, calls, said, files, setResetReason: (v: string) => (resetReason = v) };
+	return { deps, calls, said, files, setResetReason: (v: string) => (resetReason = v), setRoom: (v: string) => (room = v) };
 }
 const writes = (calls: string[]) => calls.filter((c) => /ubiupdatevol \/dev|ubirsvol \/dev|bcm_bootstate \+|reset_reason|reboot|^scp/.test(c) && !c.includes("apply=0"));
 
 describe("arguments", () => {
 	test("defaults match the Python installer", () => {
 		const a = parseCli(["b.itb", "r.sq"]);
-		expect(a).toMatchObject({ bootfs: "b.itb", rootfs: "r.sq", router: "192.168.10.1", rootPassword: "12345678", noCommit: false, slot: undefined });
+		expect(a).toMatchObject({ bootfs: "b.itb", rootfs: "r.sq", router: "192.168.10.1", rootPassword: "12345678", commit: false, slot: undefined });
 	});
 	test("usage errors exit with 2", () => {
 		for (const argv of [["--slot", "3"], ["--bogus"], ["a", "b", "c"]]) {
@@ -201,9 +202,9 @@ describe("install flow against a fake router", () => {
 		expect(await main([...base, "--slot", "2", bootR82, rootfs], f.deps)).toBe(1);
 		expect(writes(f.calls)).toEqual([]);
 	});
-	test("--no-commit writes the other slot and only sets ACTIVATE", async () => {
+	test("a normal install writes the other slot and only sets ACTIVATE", async () => {
 		const f = fakeRouter();
-		expect(await main([...base, "--no-commit", bootR82, rootfs], f.deps)).toBe(0);
+		expect(await main([...base, bootR82, rootfs], f.deps)).toBe(0);
 		expect(writes(f.calls)).toEqual([
 			"scp /tmp/bootfs.itb", "scp /tmp/rootfs.sq",
 			expect.stringContaining("ubirsvol /dev/ubi0 -n $v"), expect.stringContaining("ubirsvol /dev/ubi0 -n $v"),
@@ -212,16 +213,25 @@ describe("install flow against a fake router", () => {
 			"sync; (sleep 1; reboot) >/dev/null 2>&1 &",
 		]);
 	});
-	test("--no-commit does not reboot when ACTIVATE did not stick", async () => {
+	test("a trial does not reboot when ACTIVATE did not stick", async () => {
 		const f = fakeRouter();
 		f.setResetReason("00000034");
-		expect(await main([...base, "--no-commit", bootR82, rootfs], f.deps)).toBe(1);
+		expect(await main([...base, bootR82, rootfs], f.deps)).toBe(1);
 		expect(f.calls.some((c) => c.includes("reboot"))).toBe(false);
+	});
+	test("refuses when the settings volume of the first boot would not fit", async () => {
+		const f = fakeRouter();
+		f.setRoom("LEFT 33");
+		expect(await main([...base, "--dry-run", bootR82, rootfs], f.deps)).toBe(1);
+		expect(await main([...base, bootR82, rootfs], f.deps)).toBe(1);
+		expect(f.calls.filter((c) => /ubiupdatevol \/dev|apply=1|reset_reason/.test(c))).toEqual([]);
+		f.setRoom("HAVE");
+		expect(await main([...base, bootR82, rootfs], f.deps)).toBe(0);
 	});
 	test("a sysupgrade tar installs exactly like its two images", async () => {
 		for (const magic of ["ustar\x0000", "ustar  \0"]) {
 			const f = fakeRouter();
-			expect(await main([...base, "--no-commit", await sysupgradeTar(bootR82, undefined, magic)], f.deps)).toBe(0);
+			expect(await main([...base, await sysupgradeTar(bootR82, undefined, magic)], f.deps)).toBe(0);
 			expect(f.said[0]).toMatch(/: bootfs-release\.itb and rootfs\.sq, SHA256SUMS verified$/);
 			expect(writes(f.calls)).toEqual([
 				"scp /tmp/bootfs.itb", "scp /tmp/rootfs.sq",
@@ -240,13 +250,13 @@ describe("install flow against a fake router", () => {
 	});
 	test("refuses the WR3600 (R77) sysupgrade tar on a WR3600E", async () => {
 		const f = fakeRouter("R82");
-		expect(await main([...base, "--no-commit", await sysupgradeTar(bootR77)], f.deps)).toBe(1);
+		expect(await main([...base, await sysupgradeTar(bootR77)], f.deps)).toBe(1);
 		expect(writes(f.calls)).toEqual([]);
 	});
 	test("the release tar installs the bootfs of the board it finds", async () => {
 		for (const [board, want] of [["R82", bootR82], ["R77", bootR77], ["R69", bootR69], ["R69port", bootR69]] as const) {
 			const f = fakeRouter(board);
-			expect(await main([...base, "--no-commit", await boardTar()], f.deps)).toBe(0);
+			expect(await main([...base, await boardTar()], f.deps)).toBe(0);
 			expect(f.files.get("/tmp/bootfs.itb")).toBe(sha(await Bun.file(want).bytes()));
 			const b = board === "R69port" ? "R69" : board;
 			expect(f.said).toContain(`board ${b}, bootfs for ${b}`);
@@ -254,12 +264,12 @@ describe("install flow against a fake router", () => {
 	});
 	test("refuses a tar without a bootfs for the board", async () => {
 		const f = fakeRouter("R77");
-		expect(await main([...base, "--no-commit", await boardTar([["bootfs-r82.itb", bootR82]])], f.deps)).toBe(1);
+		expect(await main([...base, await boardTar([["bootfs-r82.itb", bootR82]])], f.deps)).toBe(1);
 		expect(writes(f.calls)).toEqual([]);
 	});
 	test("refuses an unknown board", async () => {
 		const f = fakeRouter("R99");
-		expect(await main([...base, "--no-commit", await boardTar()], f.deps)).toBe(1);
+		expect(await main([...base, await boardTar()], f.deps)).toBe(1);
 		expect(writes(f.calls)).toEqual([]);
 	});
 	test("refuses the R77 bootfs on a WR3600H whose tree says R77", async () => {
@@ -272,9 +282,9 @@ describe("install flow against a fake router", () => {
 		expect(await main([...base, bootR82], f.deps)).toBe(1);
 		expect(f.calls).toEqual([]);
 	});
-	test("a normal install commits the new slot", async () => {
+	test("--commit commits the new slot and arms nothing", async () => {
 		const f = fakeRouter();
-		expect(await main([...base, bootR82, rootfs], f.deps)).toBe(0);
+		expect(await main([...base, "--commit", bootR82, rootfs], f.deps)).toBe(0);
 		expect(f.calls).toContain("bcm_bootstate +1");
 		expect(f.calls.some((c) => c.includes("reset_reason"))).toBe(false);
 	});
