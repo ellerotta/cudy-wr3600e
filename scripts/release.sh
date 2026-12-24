@@ -1,8 +1,10 @@
 #!/bin/bash
 # Turn the output of ./build.sh into release files with a signed manifest.
 #
-#   scripts/release.sh version [TAG]   print the version for TAG (v1.2.3 ->
-#                                      1.2.3), or a dev version of HEAD
+#   scripts/release.sh version [TAG]   print the version for TAG (v25.12.7-1
+#                                      -> 25.12.7-1: the OpenWrt release of
+#                                      build.sh and our build number on it),
+#                                      or a dev version of HEAD
 #   scripts/release.sh pack [TAG]      fill $WORK/release from $WORK/out
 #
 # pack writes cudy-wr3600-bootfs-{r77,r69,r82}.itb, cudy-wr3600-rootfs.sq,
@@ -33,11 +35,15 @@ IMAGES="cudy-wr3600-bootfs-r77.itb cudy-wr3600-bootfs-r69.itb cudy-wr3600-bootfs
 die() { printf 'release.sh: %s\n' "$*" >&2; exit 1; }
 
 version() { # [tag]
-	case "${1:-}" in
-	"") echo "0.0.0-dev.$(git -C "$HERE" rev-parse --short=7 HEAD)" ;;
-	v[0-9]*.[0-9]*.[0-9]*) echo "${1#v}" ;;
-	*) die "tag '$1' is not vX.Y.Z[-pre]" ;;
-	esac
+	local base
+	base=$(sed -n 's/^OPENWRT_TAG=v//p' "$HERE/build.sh")
+	if [ -z "${1:-}" ]; then
+		echo "$base-dev.$(git -C "$HERE" rev-parse --short=7 HEAD)"
+	elif [[ $1 == "v$base-"* && ${1#"v$base-"} =~ ^[1-9][0-9]*$ ]]; then
+		echo "${1#v}"
+	else
+		die "tag '$1' is not v$base-N (the OpenWrt release of build.sh and our build number)"
+	fi
 }
 
 usign() {
@@ -133,5 +139,5 @@ EOF
 case "${1:-}" in
 version) version "${2:-}" ;;
 pack) pack "${2:-}" ;;
-*) sed -n '2,19p' "$0"; exit 2 ;;
+*) sed -n '2,21p' "$0"; exit 2 ;;
 esac

@@ -6,8 +6,8 @@
 # ROUTER, on the STOCK firmware,
 # over an SSH session you already have (root, port 2222 after the bootstrap).
 #
-#   scp -O -P 2222 -i KEY cudy-wr3600-sysupgrade-X.Y.Z.tar install-on-router.sh root@192.168.10.1:/tmp/
-#   ssh -p 2222 -i KEY root@192.168.10.1 'sh /tmp/install-on-router.sh /tmp/cudy-wr3600-sysupgrade-X.Y.Z.tar'
+#   scp -O -P 2222 -i KEY cudy-wr3600-sysupgrade-VERSION.tar install-on-router.sh root@192.168.10.1:/tmp/
+#   ssh -p 2222 -i KEY root@192.168.10.1 'sh /tmp/install-on-router.sh /tmp/cudy-wr3600-sysupgrade-VERSION.tar'
 #
 # Options (environment variables):
 #   SLOT=1|2        only accepted if it is the slot the stock firmware is NOT running from

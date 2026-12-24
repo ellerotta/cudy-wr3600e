@@ -5,7 +5,7 @@
  * updater on the router reads (and verifies with usign) before it downloads
  * anything else. scripts/release.sh calls it; see "Releases" in README.md.
  *
- *   bun tools/mk-manifest.ts <release dir> --version 0.2.0 [--tag v0.2.0]
+ *   bun tools/mk-manifest.ts <release dir> --version 25.12.7-1 [--tag v25.12.7-1]
  *       --source-commit <sha> --built <ISO time>
  *       [--changelog CHANGELOG.md] [--build-sh build.sh]
  */
@@ -28,8 +28,6 @@ export const files = (version: string): { name: string; role: string; board?: st
 	{ name: "install-on-router.sh", role: "installer" },
 	{ name: `cudy-wr3600-sysupgrade-${version}.tar`, role: "sysupgrade" },
 ];
-
-const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
 /** The "## <tag>" section of a changelog, without its heading. A tagged
  * release must have one; a dev build falls back to "## Unreleased". */
@@ -86,7 +84,9 @@ export type ManifestInput = {
 };
 
 export async function manifest(o: ManifestInput) {
-	if (!SEMVER.test(o.version)) throw new Error(`version "${o.version}" is not x.y.z[-pre]`);
+	const pins = base(o.buildSh), openwrt = pins.openwrt.version;
+	if (!o.version.startsWith(`${openwrt}-`) || !/^([1-9]\d*|dev\.[0-9a-f]{7,40})$/.test(o.version.slice(openwrt.length + 1)))
+		throw new Error(`version "${o.version}" is not ${openwrt}-N or ${openwrt}-dev.SHA`);
 	if (o.tag && o.tag !== `v${o.version}`) throw new Error(`tag ${o.tag} does not match version ${o.version}`);
 	if (!/^[0-9a-f]{40}$/.test(o.sourceCommit)) throw new Error("source commit must be a full sha1");
 	const listed = [];
@@ -112,7 +112,7 @@ export async function manifest(o: ManifestInput) {
 		version: o.version,
 		tag: o.tag ?? null,
 		built: o.built,
-		base: base(o.buildSh),
+		base: pins,
 		source: { repo: "https://github.com/ellerotta/cudy-wr3600e", commit: o.sourceCommit },
 		bootfs_max: BOOTFS_MAX,
 		files: listed,
@@ -131,7 +131,7 @@ if (import.meta.main) {
 		},
 	});
 	if (positionals.length !== 1 || !v.version || !v["source-commit"] || !v.built) {
-		console.error("usage: bun tools/mk-manifest.ts DIR --version X.Y.Z [--tag vX.Y.Z] --source-commit SHA --built TIME");
+		console.error("usage: bun tools/mk-manifest.ts DIR --version VERSION [--tag vVERSION] --source-commit SHA --built TIME");
 		process.exit(2);
 	}
 	try {
