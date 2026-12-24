@@ -33,9 +33,10 @@ export function sandbox(prefix: string) {
 	/** a script with its absolute paths pointed into the sandbox */
 	const local = (script: string) =>
 		script.replace(/(^|[\s"'=(:,<>])\/(proc|sys|tmp|dev|overlay|rom|mnt|etc|usr|lib)\b(?!\/null)/gm, `$1${f}/$2`);
-	/** a file of the image, the same way */
+	/** a file of the image, the same way. EDIT comes last: the paths it puts in
+	 * may be sandbox paths, which local() would move again below /tmp */
 	const image = (p: string, edit: (s: string) => string = (s) => s) =>
-		put(p, local(edit(readFileSync(join(FILES, p), "utf8"))), 0o755);
+		put(p, edit(local(readFileSync(join(FILES, p), "utf8"))), 0o755);
 	const run = (argv: string[], env: Record<string, string> = {}, stdin = "") => {
 		const p = Bun.spawnSync(argv, { env: { PATH: `${at("bin")}:${process.env.PATH}`, ...env }, stdin: Buffer.from(stdin) });
 		return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() };
