@@ -41,7 +41,7 @@ KSHA=392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5
 TP_URL=https://github.com/gfreenan755/cudy-wr3600-openwrt25
 TP_COMMIT=42abc5a85fceca3b9204e85600303cc2a1399a9d
 PORT_URL=https://github.com/nomorecoolnicknames/cudy-wr3600-openwrt
-PORT_COMMIT=5f6668f84f6ab0e57275cb6283a896a7880979fc
+PORT_COMMIT=2f7fd6034e1b3a12c17e00777c0793fa957fd953
 REL_URL=$PORT_URL/releases/download/v2026-11-24-pre
 WIFI_REL_URL=$PORT_URL/releases/download/v2026-09-17
 MERLIN_COMMIT=20f8e49dde8953d0de96bc0301fe5cded77f6624
@@ -101,6 +101,7 @@ clone() { # dir url commit [tag]
 			git clone -q "$2" "$1"
 		fi
 	fi
+	git -C "$1" cat-file -e "$3" 2>/dev/null || git -C "$1" fetch -q --depth 1 "$2" "$3"
 	git -C "$1" -c advice.detachedHead=false checkout -q "$3"
 	[ "$(git -C "$1" rev-parse HEAD)" = "$3" ] || die "$1 is not at $3"
 }
