@@ -1,0 +1,24 @@
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+index 9ac0cca..366caf7 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
++++ b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+@@ -400,6 +400,9 @@ static bool active_band(int i, struct band *b)
+ 	char path[64], line[256]; bool ssid = false, key = false, channel = false;
+ 	bool security_ok = true, sae_key = false, sae_require_mfp = false;
+ 	int sae_mode = SECURITY_OPEN, pmf = 0;
++	/* its access point did not come up, or was lost and is being restarted */
++	snprintf(path, sizeof(path), "/tmp/cudy-wifi-boot/down_%s", i ? "5g" : "2g");
++	if (!access(path, F_OK)) return false;
+ 	b->width = 20;
+ 	b->ap_mode = AP_AUTO;
+ 	b->security = SECURITY_OPEN;
+@@ -879,7 +882,8 @@ static int selftest(void)
+ 	if (!valid_sae_key("70617373776f7264") || valid_sae_key("70617373776f720a") ||
+ 	    valid_sae_key("70617373776f726") || valid_sae_key("70617373776f72")) return 1;
+ 	if (!valid_ssid((const unsigned char *)"SSID", 4) || valid_ssid((const unsigned char *)"a\n", 2) ||
+-	    valid_ssid((const unsigned char *)"\xc0\xaf", 2) || channel_ok(0,14) || channel_ok(1,52)) return 1;
++	    valid_ssid((const unsigned char *)"\xc0\xaf", 2) || channel_ok(0,14) ||
++	    !channel_ok(1,52) || channel_ok(1,54)) return 1;
+ 	puts("CUDY_WIFI_SETTINGS_SELFTEST_PASS PBKDF2 UTF8 channels"); return 0;
+ }
+ 
