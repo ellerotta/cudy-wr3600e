@@ -11,7 +11,8 @@
 #
 # Options (environment variables):
 #   SLOT=1|2        only accepted if it is the slot the stock firmware is NOT running from
-#   COMMIT=yes|no   yes (default): make the slot permanent; no: boot it once for a trial
+#   COMMIT=no|yes   no (default): boot the slot once, as a trial, and keep it from
+#                   there; yes: make it permanent at once, untested
 #   REBOOT=yes|no   reboot at the end (default yes)
 #
 # Never touches loader, u-boot, bdinfo or the other slot.
@@ -93,8 +94,9 @@ esac
 TARGET=$((3 - RUNNING))
 [ -z "$SLOT" ] || [ "$SLOT" = "$TARGET" ] || fail "SLOT=$SLOT refused: stock runs from slot $RUNNING, only slot $TARGET may be written"
 SLOT=$TARGET
-COMMIT=${COMMIT:-yes}
+COMMIT=${COMMIT:-no}
 REBOOT=${REBOOT:-yes}
+case "$COMMIT" in yes | no) ;; *) fail "COMMIT must be yes or no" ;; esac
 LEB=126976
 BOOTFS_MAX=$((27 * LEB))
 
@@ -153,6 +155,11 @@ grow_vol() {	# $1 = /dev/ubi0_N, $2 = bytes needed
 }
 guard "$BVOL"; grow_vol "$BVOL" "$bsize"
 guard "$RVOL"; grow_vol "$RVOL" "$rsize"
+# the first boot makes the settings volume, 34 LEB at least (80_mount_root)
+if ! grep -qx cudy66_data /sys/class/ubi/ubi0_*/name 2>/dev/null; then
+	avail=$(cat /sys/class/ubi/ubi0/avail_eraseblocks 2>/dev/null || echo 0)
+	[ "$avail" -ge 34 ] || die "UBI has only $avail free eraseblocks left and the settings volume needs 34: settings would live in RAM. Nothing was written."
+fi
 
 bsha=$(sha256sum "$BOOTFS" | cut -c1-64)
 rsha=$(sha256sum "$ROOTFS" | cut -c1-64)
@@ -194,6 +201,7 @@ say "metadata after: COMMITTED=$(meta 1)"
 
 if [ "$REBOOT" = yes ]; then
 	say "rebooting; the new firmware appears in ~2 minutes as Wi-Fi 'CudyWR3600' / 12345678, 192.168.10.1"
+	[ "$COMMIT" = yes ] || say "it is a trial: 15 minutes after boot the router goes back to slot $RUNNING unless you keep it, in LuCI or with cudy-trial-keep --yes"
 	sync
 	(sleep 1; reboot) >/dev/null 2>&1 &
 else

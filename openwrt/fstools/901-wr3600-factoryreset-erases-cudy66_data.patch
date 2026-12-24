@@ -1,0 +1,26 @@
+--- a/factoryreset.c
++++ b/factoryreset.c
+@@ -51,6 +51,11 @@
+ 	if (mp) {
+ 		ULOG_INFO("%s is mounted as %s, only erasing files\n", v->blk, mp);
+ 		fs_state_set("/overlay", FS_STATE_PENDING);
++		/* overlay_delete leaves hidden directories, and takes the mark away
++		 * with the last files; until then /lib/preinit/80_mount_root erases
++		 * what a power cut left */
++		if (!keep && system("find /overlay -mindepth 1 -maxdepth 1 ! -name .fs_state -exec rm -rf {} \\;"))
++			ULOG_ERR("not everything could be erased\n");
+ 		overlay_delete(mp, keep);
+ 		mount(mp, "/", NULL, MS_REMOUNT, 0);
+ 	} else {
+@@ -136,9 +141,9 @@
+ 		return -1;
+ 	}
+ 
+-	v = volume_find("rootfs_data");
++	v = volume_find("cudy66_data");
+ 	if (!v) {
+-		ULOG_ERR("MTD partition 'rootfs_data' not found\n");
++		ULOG_ERR("UBI volume cudy66_data not found\n");
+ 		return -1;
+ 	}
+ 

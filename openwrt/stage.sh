@@ -164,11 +164,15 @@ grep -q "'$KVER '" "$P/cudy-wifi-vendor/src/prepare_vendor_wifi.py" || die "prep
 grep -q "'$KVER '" "$P/cudy-wifi-vendor/src/check_vendor_wifi.py" || die "check_vendor_wifi.py vermagic gate not found"
 
 cd "$O"
+[ ! -d feeds/luci ] || git -C feeds/luci checkout -q .
 for feed in packages luci; do
 	./scripts/feeds update "$feed" >> "$L/feeds.log" 2>&1
 done
 ./scripts/feeds install -p packages sing-box curl jq >> "$L/feeds.log" 2>&1
 ./scripts/feeds install -p luci luci luci-ssl >> "$L/feeds.log" 2>&1
+for p in "$S"/luci/*.patch; do
+	git -C feeds/luci apply "$p" || die "$(basename "$p") does not apply to luci"
+done
 sel=(CONFIG_TARGET_bcm6764=y CONFIG_TARGET_bcm6764_generic=y CONFIG_TARGET_bcm6764_generic_DEVICE_cudy_wr3600-v1=y
 	CONFIG_IMAGEOPT=y CONFIG_VERSIONOPT=y CONFIG_VERSION_NUMBER="\"$OPENWRT_VERSION\"" CONFIG_VERSION_CODE="\"wr3600e-$VER\""
 	CONFIG_VERSION_PRODUCT='"WR3600E V1"'
@@ -176,7 +180,7 @@ sel=(CONFIG_TARGET_bcm6764=y CONFIG_TARGET_bcm6764_generic=y CONFIG_TARGET_bcm67
 	CONFIG_PACKAGE_uhttpd=y CONFIG_PACKAGE_uhttpd-mod-ubus=y CONFIG_PACKAGE_rpcd-mod-file=y CONFIG_PACKAGE_ca-bundle=y
 	CONFIG_KERNEL_BUILD_USER='"cudy"' CONFIG_KERNEL_BUILD_DOMAIN='"wr3600e-build"'
 	CONFIG_USE_APK=y CONFIG_PACKAGE_ubi-utils=y CONFIG_PACKAGE_ethtool=y CONFIG_PACKAGE_curl=y
-	CONFIG_PACKAGE_kmod-cudy-ethernet=y CONFIG_PACKAGE_kmod-cudy-eth=y CONFIG_PACKAGE_kmod-cudy-e-wan=y CONFIG_PACKAGE_kmod-cudy-h-wan=y CONFIG_PACKAGE_kmod-cudy-bootstate=y
+	CONFIG_PACKAGE_kmod-cudy-ethernet=y CONFIG_PACKAGE_kmod-cudy-eth=y CONFIG_PACKAGE_kmod-cudy-e-wan=y CONFIG_PACKAGE_kmod-cudy-h-wan=y CONFIG_PACKAGE_kmod-cudy-bootstate=y CONFIG_PACKAGE_kmod-cudy-button=y
 	CONFIG_PACKAGE_ip-tiny=y CONFIG_PACKAGE_luci=y CONFIG_PACKAGE_luci-ssl=y
 	CONFIG_PACKAGE_ppp=y CONFIG_PACKAGE_ppp-mod-pppoe=y CONFIG_PACKAGE_firewall4=y
 	CONFIG_PACKAGE_sing-box=y CONFIG_PACKAGE_kmod-tun=y CONFIG_PACKAGE_kmod-nft-tproxy=y

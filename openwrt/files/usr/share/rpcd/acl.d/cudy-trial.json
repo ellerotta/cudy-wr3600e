@@ -1,0 +1,7 @@
+{
+	"luci-cudy-trial": {
+		"description": "See, keep or leave a trial boot of the firmware",
+		"read": { "ubus": { "cudy-trial": [ "status" ] } },
+		"write": { "ubus": { "cudy-trial": [ "keep", "back" ] } }
+	}
+}

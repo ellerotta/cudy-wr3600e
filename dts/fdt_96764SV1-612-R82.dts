@@ -3483,7 +3483,7 @@
 		reset {
 			label = "reset";
 			linux,code = <0x198>;
-			gpios = <0x35 0x28 0x01>;
+			gpios = <0x35 0x27 0x01>;
 		};
 
 		wps {
