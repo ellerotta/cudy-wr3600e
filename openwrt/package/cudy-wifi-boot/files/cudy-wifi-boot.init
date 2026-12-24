@@ -1,4 +1,5 @@
 #!/bin/sh /etc/rc.common
+# shellcheck disable=SC2034
 # SPDX-License-Identifier: GPL-2.0-only
 START=99
 STOP=01
@@ -11,7 +12,7 @@ start() {
 
 boot() {
 	# Let the remaining boot sequence finish while the bounded probe runs.
-	/usr/sbin/cudy-wifi-boot start &
+	/usr/sbin/cudy-wifi-boot boot &
 }
 
 status() {

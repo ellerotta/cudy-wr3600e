@@ -4,6 +4,52 @@ set -eu
 export LC_ALL=C
 . /usr/libexec/cudy-wifi-security
 state=/tmp/cudy-wifi-boot
+# "resets profile", on flash from before the first module until the start came to
+# an end: a boot that finds it was reset by the start before
+mark=/etc/cudy-wifi-boot.trying
+wdt=/proc/bcm96764_wdt_kick_secs
+
+say() {
+	logger -t cudy-wifi-boot "$*"
+	echo "cudy-wifi-boot: $*" > /dev/kmsg
+}
+
+phase() { echo "$1" > "$state/phase"; logger -t cudy-wifi-boot "$1"; }
+
+band_name() {
+	case "$1" in
+	5g) echo '5 GHz' ;;
+	2g) echo '2.4 GHz' ;;
+	esac
+}
+
+band_dev() {
+	case "$1" in
+	5g) echo wl0 ;;
+	2g) echo wl1 ;;
+	esac
+}
+
+# other settings and another firmware are worth another try
+profile_id() {
+	cat /etc/config/cudy_wifi_boot /etc/cudy-release | sha256sum | cut -d ' ' -f 1
+}
+
+resets_in_a_row() {
+	local resets='' profile=''
+	[ ! -f "$mark" ] || read -r resets profile < "$mark" || true
+	case "$resets" in
+	[1-9]) [ "$profile" = "$(profile_id)" ] || resets=0 ;;
+	*) resets=0 ;;
+	esac
+	echo "$resets"
+}
+
+# the settings this boot started with: a save after that waits for the next one
+started_settings() {
+	uci() { command uci -c "$state" "$@"; }
+	country=$(uci -q get cudy_wifi_boot.main.country)
+}
 
 shutdown_ap() {
 	local band="$1" dev="$2" flags status
@@ -14,11 +60,15 @@ shutdown_ap() {
 		ip link set dev "$dev" nomaster || return 1
 	fi
 	[ ! -e "/sys/class/net/$dev/master" ] || return 1
-	status=$(hostapd_cli -p "/tmp/cudy-ap-$band" -i "$dev" status) || return 1
-	if ! printf '%s\n' "$status" | grep -Fxq 'state=DISABLED'; then
+	# without a hostapd that answers, the interface going down ends the ap
+	status=$(ap_state "$band" "$dev")
+	case "$status" in
+	''|DISABLED) ;;
+	*)
 		hostapd_cli -p "/tmp/cudy-ap-$band" -i "$dev" disable | grep -Fxq 'OK' || return 1
-		hostapd_cli -p "/tmp/cudy-ap-$band" -i "$dev" status | grep -Fxq 'state=DISABLED' || return 1
-	fi
+		[ "$(ap_state "$band" "$dev")" = DISABLED ] || return 1
+		;;
+	esac
 	flags=$(cat "/sys/class/net/$dev/flags") || return 1
 	if [ "$((flags & 1))" -ne 0 ]; then
 		ip link set dev "$dev" down || return 1
@@ -28,67 +78,30 @@ shutdown_ap() {
 	echo "CUDY_WIFI_SHUTDOWN_${dev}_COMPLETE" > /dev/kmsg
 }
 
-case "${1:-status}" in
-status)
-	if [ -f "$state/ready" ]; then
-		echo 'Wi-Fi started for this boot; live reconfiguration is unavailable.'
-	elif [ -f "$state/failed" ]; then
-		echo 'Wi-Fi startup failed; inspect /tmp/cudy-wifi-boot/boot.log and reboot before another attempt.'
-		exit 1
-	elif [ -d "$state" ]; then
-		printf 'Wi-Fi startup phase: '
-		cat "$state/phase" 2>/dev/null || true
-	else
-		echo 'Boot-only Wi-Fi has not started.'
-		exit 1
-	fi
-	exit 0
-	;;
-shutdown)
-	[ "$(uci -q get cudy_wifi_boot.main.shutdown_5g_first || echo 1)" = 1 ] || exit 0
-	[ -f "$state/ready" ] || exit 0
-	# The primary 5 GHz radio coordinates access with its 2.4 GHz peer.
-	# Leave the peer available until the primary AP and netdev are down.
-	if ! shutdown_ap 5g wl0; then
-		echo 'CUDY_WIFI_SHUTDOWN_wl0_FAILED' > /dev/kmsg
-		exit 1
-	fi
-	if ! shutdown_ap 2g wl1; then
-		echo 'CUDY_WIFI_SHUTDOWN_wl1_FAILED' > /dev/kmsg
-		exit 1
-	fi
-	echo CUDY_WIFI_SHUTDOWN_COMPLETE > /dev/kmsg
-	exit 0
-	;;
-start) ;;
-*) echo 'Usage: cudy-wifi-boot start|status|shutdown (SSID/key changes require a new embedded profile and reboot)' >&2; exit 1 ;;
-esac
+ap_state() {
+	hostapd_cli -p "/tmp/cudy-ap-$1" -i "$2" status 2>/dev/null | sed -n 's/^state=//p'
+}
 
-[ "$(uci -q get cudy_wifi_boot.main.enabled || true)" = 1 ] || exit 0
-[ ! -f "$state/ready" ] || { echo 'Wi-Fi already started; reboot for configuration changes.'; exit 0; }
-umask 077
-mkdir "$state" || { echo 'Wi-Fi startup already attempted this boot; inspect its log.' >&2; exit 1; }
-exec >> "$state/boot.log" 2>&1
-trap 'rc=$?; if [ "$rc" != 0 ]; then touch "$state/failed"; logger -t cudy-wifi-boot "Startup failed; inspect /tmp/cudy-wifi-boot/boot.log; no automatic retry"; fi' EXIT
+stop_hostapd() {
+	local band="$1" pid attempt=0
+	pid=$(cat "/tmp/cudy-ap-$band.pid" 2>/dev/null) || return 0
+	while tr '\000' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -Fxq "/tmp/cudy-ap-$band.conf"; do
+		case "$attempt" in
+		0) kill "$pid" || true ;;
+		5) kill -9 "$pid" || true ;;
+		10) return 1 ;;
+		esac
+		attempt=$((attempt + 1))
+		sleep 1
+	done
+	rm -f "/tmp/cudy-ap-$band.pid" "/tmp/cudy-ap-$band/"*
+}
 
-phase() { echo "$1" > "$state/phase"; logger -t cudy-wifi-boot "$1"; }
 hex_valid() {
 	case "$1" in ''|*[!0-9a-f]*) return 1 ;; esac
 	[ "$(( ${#1} % 2 ))" = 0 ]
 }
-country=$(uci -q get cudy_wifi_boot.main.country)
-case "$country" in [A-Z][A-Z]) ;; *) echo 'Invalid Wi-Fi country code' >&2; exit 1 ;; esac
-ssid2_2g=$(uci -q get cudy_wifi_boot.main.ssid2_2g)
-ssid2_5g=$(uci -q get cudy_wifi_boot.main.ssid2_5g)
-security_2g=$(uci -q get cudy_wifi_boot.main.security_2g || echo wpa2)
-security_5g=$(uci -q get cudy_wifi_boot.main.security_5g || echo wpa2)
-key_2g=$(wifi_security_key "$security_2g" 2g || true)
-key_5g=$(wifi_security_key "$security_5g" 5g || true)
-channel_2g=$(uci -q get cudy_wifi_boot.main.channel_2g || echo 1)
-channel_5g=$(uci -q get cudy_wifi_boot.main.channel_5g || echo 36)
-width_2g=$(uci -q get cudy_wifi_boot.main.width_2g || echo 20)
-ap_mode_2g=$(uci -q get cudy_wifi_boot.main.ap_mode_2g || echo auto)
-ap_mode_5g=$(uci -q get cudy_wifi_boot.main.ap_mode_5g || echo auto)
+
 read_ap_options() {
 	local band="$1"
 	hidden=$(uci -q get "cudy_wifi_boot.main.hidden_$band" || echo 0)
@@ -100,10 +113,7 @@ read_ap_options() {
 	[ "$max_clients" -le 256 ] || return 1
 	case "$tx_power" in [1-9]|1[0-9]|20) ;; *) return 1 ;; esac
 }
-for band in 2g 5g; do
-	read_ap_options "$band" || { echo "Invalid AP settings for $band" >&2; exit 1; }
-done
-case "$channel_2g" in 1|2|3|4|5|6|7|8|9|10|11|12|13) ;; *) echo 'Unsupported 2.4 GHz channel' >&2; exit 1 ;; esac
+
 channel_5g_index() {
 	case "$1" in
 	36|40|44|48|52|56|60|64) echo $((($1 - 36) / 4)) ;;
@@ -112,7 +122,6 @@ channel_5g_index() {
 	*) return 1 ;;
 	esac
 }
-channel_5g_bit=$(channel_5g_index "$channel_5g") || { echo 'Unsupported 5 GHz channel' >&2; exit 1; }
 
 first_160_channel() {
 	case "$1" in
@@ -136,7 +145,7 @@ prepare_radio() {
 	20) ;;
 	40)
 		if { [ "$band" = 2g ] && [ "$channel" -le 7 ]; } ||
-		   { [ "$band" = 5g ] && [ "$((channel_5g_bit % 2))" -eq 0 ]; }; then
+		   { [ "$band" = 5g ] && [ "$(($(channel_5g_index "$channel") % 2))" -eq 0 ]; }; then
 			chanspec=$channel/40l
 		else
 			chanspec=$channel/40u
@@ -146,6 +155,7 @@ prepare_radio() {
 	*) return 1 ;;
 	esac
 }
+
 country_channel_allowed() {
 	local band=$1 channel=$2 width=$3 column bit
 	case "$band:$width" in
@@ -168,118 +178,75 @@ country_channel_allowed() {
 		END { exit !allowed }
 	' /usr/share/cudy-wifi/cudy-ap-channels
 }
-if width_5g=$(uci -q get cudy_wifi_boot.main.wide_width_5g); then
-	case "$width_5g" in 80|160) ;; *) echo 'Invalid saved wide channel width' >&2; exit 1 ;; esac
-elif ! width_5g=$(uci -q get cudy_wifi_boot.main.width_5g) || [ "$width_5g" = 80 ]; then
-	width_5g=20
-	if [ "$ap_mode_5g" != legacy ] && country_channel_allowed 5g "$channel_5g" 40; then
-		width_5g=40
-	fi
-fi
-prepare_radio 5g "$channel_5g" "$width_5g" "$ap_mode_5g" || { echo 'Invalid 5 GHz AP mode or channel width' >&2; exit 1; }
-chanspec_5g=$chanspec
-prepare_radio 2g "$channel_2g" "$width_2g" "$ap_mode_2g" || { echo 'Invalid 2.4 GHz AP mode or channel width' >&2; exit 1; }
-chanspec_2g=$chanspec
 
-country_channel_allowed 2g "$channel_2g" "$width_2g" &&
-	country_channel_allowed 5g "$channel_5g" "$width_5g" || {
-		echo "Selected channels and widths are unavailable for country $country" >&2
-		exit 1
+# the settings of one band, checked. the error is the reason it stays off
+load_band() {
+	band=$1
+	dev=$(band_dev "$band")
+	ssid2=$(uci -q get "cudy_wifi_boot.main.ssid2_$band") && hex_valid "$ssid2" &&
+		[ "${#ssid2}" -le 64 ] || { error='invalid network name'; return 1; }
+	security=$(uci -q get "cudy_wifi_boot.main.security_$band" || echo wpa2)
+	key=$(wifi_security_key "$security" "$band" || true)
+	wifi_security_config "$security" "$key" >/dev/null || { error='invalid security profile'; return 1; }
+	read_ap_options "$band" || { error='invalid AP settings'; return 1; }
+	standard=$(uci -q get "cudy_wifi_boot.main.ap_mode_$band" || echo auto)
+	case "$band" in
+	2g)
+		channel=$(uci -q get cudy_wifi_boot.main.channel_2g || echo 1)
+		width=$(uci -q get cudy_wifi_boot.main.width_2g || echo 20)
+		;;
+	5g)
+		channel=$(uci -q get cudy_wifi_boot.main.channel_5g || echo 36)
+		channel_5g_index "$channel" >/dev/null || { error="unsupported channel $channel"; return 1; }
+		if width=$(uci -q get cudy_wifi_boot.main.wide_width_5g); then
+			case "$width" in 80|160) ;; *) error='invalid saved wide channel width'; return 1 ;; esac
+		elif ! width=$(uci -q get cudy_wifi_boot.main.width_5g) || [ "$width" = 80 ]; then
+			width=20
+			if [ "$standard" != legacy ] && country_channel_allowed 5g "$channel" 40; then
+				width=40
+			fi
+		fi
+		;;
+	esac
+	country_channel_allowed "$band" "$channel" "$width" || {
+		error="channel $channel at $width MHz is unavailable for country $country"
+		return 1
 	}
-for value in "$ssid2_2g" "$ssid2_5g"; do
-	hex_valid "$value"
-	[ "${#value}" -ge 2 ] && [ "${#value}" -le 64 ]
-done
-wifi_security_config "$security_2g" "$key_2g" >/dev/null &&
-wifi_security_config "$security_5g" "$key_5g" >/dev/null || {
-	echo 'Invalid Wi-Fi security profile' >&2
-	exit 1
+	prepare_radio "$band" "$channel" "$width" "$standard" || { error='invalid AP mode or channel width'; return 1; }
 }
-kernel=$(uname -r)
-case "$kernel" in 6.6.144|6.12.112|6.12.123) ;; *) exit 1 ;; esac
-test ! -d /sys/module/wl
-test ! -d /sys/module/bcm_shim
-test ! -e /tmp/cudy-ap-2g.pid
-test ! -e /tmp/cudy-ap-5g.pid
-phase 'Waiting for LAN bridge'
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-	[ ! -d /sys/class/net/br-lan ] || break
-	sleep 1
-done
-test -d /sys/class/net/br-lan
-read now rest < /proc/uptime
-if [ ! -f /etc/cudy-public-release ]; then
-	echo "$((${now%.*} + 300))" > /proc/bcm96764_wdt_kick_secs
-fi
-phase 'Checking native compatibility'
-if [ "${kernel%.*}" = 6.12 ]; then
-	test "$(cat /sys/class/mtd/mtd3/name)" = image
-	case "$(cat /etc/cudy-storage-mode)" in
-	read-only-ubi)
-		flags=$(cat /sys/class/mtd/mtd3/flags)
-		test "$((flags & 0x400))" -eq 0
-		test -e /sys/class/ubi/ubi0 || ubiattach /dev/ubi_ctrl -m 3 -d 0
-		test "$(cat /sys/class/ubi/ubi0/ro_mode)" = 1
-		;;
-	private-overlay)
-		test -f /etc/cudy-public-release
-		test "$(cat /sys/class/ubi/ubi0_16/name)" = owrt_data
-		;;
-	r82-cudy66-data)
-		grep -Eqx 'cudy,wr3600[he]?-v1' /tmp/sysinfo/board_name
-		;;
-	*) exit 1 ;;
-	esac
-	test "$(cat /sys/class/ubi/ubi0/mtd_num)" = 3
-fi
-cudy-wifi-stage selftest
-if [ -f /etc/cudy-public-release ]; then
-	read now rest < /proc/uptime
-	echo "$((${now%.*} + 300))" > /proc/bcm96764_wdt_kick_secs
-fi
-phase 'Loading radio support'
-cudy-wifi-stage radios
-cudy-wifi-stage vendor-base
-cudy-wifi-stage probe
-test -f /tmp/cudy-wifi-test/selftest.passed
-test -f /tmp/cudy-wifi-test/cpu-attributes.passed
-grep -q 'SKB419_TX_ROOM PASS' /tmp/cudy-wifi-test/selftest.log
-test ! -e /tmp/cudy-wifi-test/aps.started
-# Linux IRQ numbers depend on probe order. Resolve the radio GIC IDs
-# before releasing any line and preserve the vendor's release order.
-radio_irqs=
-for hwirq in 129 130 131 134 132 139 140 141 144 142; do
-	irq=$(awk -v hwirq="$hwirq" '/wlpcie:/ {
-		for (i = 2; i < NF; i++)
-			if ($i ~ /^GIC-/ && $(i+1) == hwirq) {
-				sub(/:$/, "", $1); print $1; exit
-			}
-	}' /proc/interrupts)
-	[ -n "$irq" ] || { echo "Missing WLAN hardware IRQ $hwirq" >&2; exit 1; }
-	radio_irqs="$radio_irqs $irq"
-done
-touch /tmp/cudy-wifi-test/aps.started
-for irq in $radio_irqs; do
-	echo "$irq" > /sys/module/h30_irqgate/parameters/release
-done
-iw reg set "$country"
-sleep 1
-for dev in wl0 wl1; do
-	driver_country=$(wl66ctl "$dev" country "$country")
-	printf '%s regulatory domain: %s\n' "$dev" "$driver_country"
-	case "$driver_country" in
-	"country=$country ccode="[A-Z0-9][A-Z0-9]' revision='*) ;;
-	*) echo "$dev did not accept country $country" >&2; exit 1 ;;
-	esac
-done
+
+# the bands that did not fail so far
+bands_left() {
+	local band
+	for band in 5g 2g; do
+		[ -e "$state/down_$band" ] || echo "$band"
+	done
+}
+
+band_failed() {
+	echo "$(band_name "$1"): $2" >&2
+	logger -p daemon.err -t cudy-wifi-boot "$(band_name "$1") Wi-Fi did not start: $2"
+	echo 0 > "$state/down_$1"
+}
+
+# Linux IRQ numbers depend on probe order.
+radio_irqs() {
+	local hwirq irq
+	for hwirq in "$@"; do
+		irq=$(awk -v hwirq="$hwirq" '/wlpcie:/ {
+			for (i = 2; i < NF; i++)
+				if ($i ~ /^GIC-/ && $(i+1) == hwirq) {
+					sub(/:$/, "", $1); print $1; exit
+				}
+		}' /proc/interrupts)
+		[ -n "$irq" ] || { echo "Missing WLAN hardware IRQ $hwirq" >&2; return 1; }
+		echo "$irq"
+	done
+}
+
 linux_country() {
 	iw reg get | awk '$1 == "global" { global = 1; next } global && $1 == "country" { print substr($2, 1, 2); exit }'
 }
-for attempt in 1 2 3 4 5; do
-	[ "$(linux_country)" != "$country" ] || break
-	sleep 1
-done
-[ "$(linux_country)" = "$country" ] || { echo "Linux did not load country $country" >&2; exit 1; }
 
 regulatory_allows_160() {
 	local first low high
@@ -299,10 +266,6 @@ regulatory_allows_160() {
 		}
 		END { exit !allowed }
 	'
-}
-[ "$width_5g" != 160 ] || regulatory_allows_160 "$channel_5g" || {
-	echo "Linux did not allow the requested 160 MHz block for $country" >&2
-	exit 1
 }
 
 phy_channels_allowed() {
@@ -338,23 +301,6 @@ phy_channels_allowed() {
 		' || return 1
 	done
 }
-phy_ready=0
-for attempt in 1 2 3 4 5; do
-	if phy_channels_allowed 5g wl0 "$channel_5g" "$width_5g" "$chanspec_5g" &&
-	   phy_channels_allowed 2g wl1 "$channel_2g" "$width_2g" "$chanspec_2g"; then
-		phy_ready=1
-		break
-	fi
-	sleep 1
-done
-[ "$phy_ready" = 1 ] || {
-		echo "One of the radios rejected the requested AP channels for $country" >&2
-		exit 1
-	}
-read_ap_options 5g
-wl66ctl wl0 qtxpower "$((tx_power * 4))" || true
-read_ap_options 2g
-wl66ctl wl1 qtxpower "$((tx_power * 4))" || true
 
 set_radio_option() {
 	local dev=$1
@@ -366,7 +312,7 @@ set_radio_option() {
 }
 
 set_startup_radio_option() {
-	local dev=$1 output now rest
+	local dev=$1 output
 	shift
 	if output=$(wl66ctl "$dev" "$@" 2>&1); then
 		return 0
@@ -375,7 +321,7 @@ set_startup_radio_option() {
 	echo "$dev rejected $* during radio startup; waiting for the driver" >&2
 	# HE and bandwidth changes can fail early in vendor radio startup.
 	# Both radios share the startup retry deadline.
-	while read now rest < /proc/uptime && [ "${now%.*}" -lt "$radio_retry_deadline" ]; do
+	while [ "$(uptime_s)" -lt "$radio_retry_deadline" ]; do
 		sleep 2
 		if output=$(wl66ctl "$dev" "$@" 2>&1); then
 			echo "$dev accepted $* after startup retry"
@@ -389,7 +335,7 @@ set_startup_radio_option() {
 
 configure_radio() {
 	local band=$1 dev=$2 width=$3 standard=$4 spec=$5
-	local nmode=-1 vhtmode=0 bw_cap= mask= actual
+	local nmode=-1 vhtmode=0 bw_cap='' mask='' actual
 	if [ "$standard" != auto ]; then
 		case "$standard" in
 		legacy) nmode=0 ;;
@@ -419,42 +365,29 @@ mark_fallback() {
 	printf '%s %s %s\n' "$2" "$3" "$4" > "$state/fallback_$1"
 }
 
-phase 'Applying radio settings'
-read now rest < /proc/uptime
-radio_retry_deadline=$((${now%.*} + 120))
-if ! configure_radio 5g wl0 "$width_5g" "$ap_mode_5g" "$chanspec_5g"; then
-	echo 'wl0 rejected the requested radio settings; continuing with AP startup' >&2
-	mark_fallback 5g "$channel_5g" "$width_5g" "$ap_mode_5g"
-fi
-if ! configure_radio 2g wl1 "$width_2g" "$ap_mode_2g" "$chanspec_2g"; then
-	echo 'wl1 rejected the requested radio settings; continuing with AP startup' >&2
-	mark_fallback 2g "$channel_2g" "$width_2g" "$ap_mode_2g"
-fi
-
-started_2g_during_cac=0
 wait_for_ap() {
-	local band=$1 dev=$2 remaining=${3:-20} width=${4:-20} status last_state=
-	local uptime rest deadline
+	local band=$1 dev=$2 remaining=${3:-20} width=${4:-20} status last_state=''
+	local deadline
 	if [ "$width" = 160 ]; then
-		read -r uptime rest < /proc/uptime
-		deadline=$((${uptime%.*} + 100))
+		deadline=$(($(uptime_s) + 100))
 		remaining=100
 	fi
 	while [ "$remaining" -gt 0 ]; do
 		if [ "$width" = 160 ]; then
-			read -r uptime rest < /proc/uptime
-			[ "${uptime%.*}" -lt "$deadline" ] || break
+			[ "$(uptime_s)" -lt "$deadline" ] || break
 		fi
-		status=$(hostapd_cli -p "/tmp/cudy-ap-$band" -i "$dev" status |
-			sed -n 's/^state=//p')
+		status=$(ap_state "$band" "$dev")
 		case "$status" in
 		ENABLED)
 			if [ "$width" != 160 ] || [ "$last_state" = ENABLED ]; then return 0; fi
 			;;
 		DFS)
-			if [ "$width:$width_2g:$ap_mode_2g" = 160:20:auto ] && [ "$started_2g_during_cac" = 0 ]; then
-				start_2g_ap || return 1
-				started_2g_during_cac=1
+			if [ "$cac" = 0 ]; then
+				cac=1
+				(
+					load_band 2g && [ "$width:$standard" = 20:auto ] && [ ! -e "$state/down_2g" ] || exit 0
+					start_band 2g
+				)
 				phase 'Waiting for the 5 GHz channel availability check'
 			fi
 			;;
@@ -475,25 +408,24 @@ attach_ap() {
 		echo "$dev driver did not confirm the configured management frame protection mode" >&2
 		return 1
 	fi
-	iw dev "$dev" set txpower fixed "$((power * 100))"
-	printf '%s\n' "$power" > "$state/power_$band"
+	iw dev "$dev" set txpower fixed "$((power * 100))" || return 1
+	printf '%s\n' "$power" > "$state/power_$band" || return 1
 	ip link set "$dev" master br-lan
 }
 
-start_ap() {
-	local band=$1 dev=$2 mode=$3 channel=$4 ssid_hex=$5 key=$6
-	local width=$7 standard=$8 security=$9
-	local hidden isolate max_clients tx_power debug
-	read_ap_options "$band"
-	cat > "/tmp/cudy-ap-$band.conf" <<EOF
+# $band and the rest from load_band
+write_conf() {
+	local conf=/tmp/cudy-ap-$band.conf hw_mode=g
+	[ "$band" = 2g ] || hw_mode=a
+	cat > "$conf" <<EOF
 interface=$dev
 driver=nl80211
 ctrl_interface=/tmp/cudy-ap-$band
 # cudy_ap_mode=$standard
-ssid2=$ssid_hex
+ssid2=$ssid2
 country_code=$country
 ieee80211d=1
-hw_mode=$mode
+hw_mode=$hw_mode
 channel=$channel
 wmm_enabled=1
 auth_algs=1
@@ -501,7 +433,7 @@ ignore_broadcast_ssid=$hidden
 ap_isolate=$isolate
 EOF
 	if [ "$max_clients" -gt 0 ]; then
-		printf 'max_num_sta=%s\n' "$max_clients" >> "/tmp/cudy-ap-$band.conf"
+		printf 'max_num_sta=%s\n' "$max_clients" >> "$conf"
 	fi
 	{
 		case "$security" in
@@ -514,22 +446,27 @@ EOF
 		wifi_security_config "$security" "$key" || return 1
 		# The vendor driver is already configured with the AP mode and chanspec.
 		printf 'ieee80211n=0\n'
-	} >> "/tmp/cudy-ap-$band.conf"
-	debug=
-	if [ "${kernel%.*}" = 6.12 ] && [ ! -f /etc/cudy-public-release ]; then
-		debug=-d
-	fi
-	hostapd -s ${debug:+"$debug"} -B -P "/tmp/cudy-ap-$band.pid" "/tmp/cudy-ap-$band.conf"
-	attach_ap "$band" "$dev" "$tx_power" 20 "$width"
+	} >> "$conf"
 }
 
-start_2g_ap() {
-	phase 'Starting 2.4 GHz AP'
-	start_ap 2g wl1 g "$channel_2g" "$ssid2_2g" "$key_2g" "$width_2g" "$ap_mode_2g" "$security_2g"
+run_hostapd() {
+	hostapd -s -B -P "/tmp/cudy-ap-$band.pid" "/tmp/cudy-ap-$band.conf" &&
+		attach_ap "$band" "$dev" "$1" 20 "$width"
 }
-phase 'Starting 5 GHz AP'
-start_ap 5g wl0 a "$channel_5g" "$ssid2_5g" "$key_5g" "$width_5g" "$ap_mode_5g" "$security_5g"
-if [ "$started_2g_during_cac" = 0 ]; then start_2g_ap; fi
+
+# leaves the conf of an ap that did not come up
+start_band() {
+	load_band "$1"
+	# started while the 5 GHz channel was checked
+	[ ! -e "/tmp/cudy-ap-$band.conf" ] || return 0
+	phase "Starting $(band_name "$band") AP"
+	deadline
+	if ! write_conf || ! run_hostapd "$tx_power"; then
+		band_failed "$1" "hostapd did not bring up channel $channel at $width MHz"
+		shutdown_ap "$1" "$(band_dev "$1")" && stop_hostapd "$1" ||
+			echo "$(band_name "$1"): the AP could not be taken down" >&2
+	fi
+}
 
 verify_chanspec() {
 	local band=$1 dev=$2 requested=$3 requested_width=$4 mode=$5 actual spec primary width
@@ -558,24 +495,234 @@ verify_chanspec() {
 	printf '%s\n' "$primary" > "$state/channel_$band" || return 1
 	printf '%s\n' "$width" > "$state/width_$band"
 }
-if [ "$(linux_country)" != "$country" ] ||
-   ! verify_chanspec 5g wl0 "$chanspec_5g" "$width_5g" "$ap_mode_5g" ||
-   ! verify_chanspec 2g wl1 "$chanspec_2g" "$width_2g" "$ap_mode_2g"; then
-	echo 'Could not verify the running Wi-Fi channels and country. Stopping the APs.' >&2
-	shutdown_ap 5g wl0 || true
-	shutdown_ap 2g wl1 || true
-	exit 1
+
+uptime_s() {
+	local up rest
+	read -r up rest < /proc/uptime
+	echo "${up%.*}"
+}
+
+# the hardware watchdog resets the router if the start hangs: 300 s from now,
+# but no later than a trial boot's own deadline
+deadline() {
+	local now end
+	now=$(uptime_s)
+	end=$((now + 300))
+	if [ -f /tmp/cudy-trial ] && [ "$now" -lt 900 ] && [ "$end" -gt 900 ]; then end=900; fi
+	echo "$end" > "$wdt"
+}
+
+# from here to the end of the script a reset is the start's
+arm() {
+	armed=1
+	{ echo "$((resets + 1)) $(profile_id)" > "$mark.new" && mv -f "$mark.new" "$mark"; } ||
+		say "no room for $mark: a reset by the Wi-Fi start will not be counted"
+	sync
+	deadline
+}
+
+# whatever the script lives to see needs no reset
+finish() {
+	local code=$?
+	trap - EXIT HUP INT TERM
+	if [ "$armed" = 1 ]; then
+		/etc/init.d/cudy-platform start || true
+		rm -f "$mark"
+		sync
+	fi
+	if [ "$code" != 0 ]; then
+		touch "$state/failed"
+		say "Wi-Fi did not start (last step: $(cat "$state/phase" 2>/dev/null)); the wired network is not affected. Check the Wi-Fi settings and reboot. Log: $state/boot.log"
+	fi
+	exit "$code"
+}
+
+case "${1:-status}" in
+status)
+	if [ -f "$state/ready" ]; then
+		echo 'Wi-Fi started for this boot; live reconfiguration is unavailable.'
+		for band in 5g 2g; do
+			[ ! -e "$state/down_$band" ] || echo "$(band_name "$band") is down; inspect $state/boot.log."
+		done
+	elif [ -f "$state/failed" ]; then
+		echo 'Wi-Fi startup failed; inspect /tmp/cudy-wifi-boot/boot.log and reboot before another attempt.'
+		exit 1
+	elif [ -d "$state" ]; then
+		printf 'Wi-Fi startup phase: '
+		cat "$state/phase" 2>/dev/null || true
+	elif [ "$(resets_in_a_row)" -ge 2 ]; then
+		echo 'Wi-Fi is off: its start reset the router twice in a row. Change the Wi-Fi settings or run /etc/init.d/cudy-wifi-boot start.'
+		exit 1
+	else
+		echo 'Boot-only Wi-Fi has not started.'
+		exit 1
+	fi
+	exit 0
+	;;
+shutdown)
+	# a reboot by hand is no failure of the start
+	rm -f "$mark"
+	[ -f "$state/started" ] || exit 0
+	rm -f "$state/started"
+	[ "$(uci -q get cudy_wifi_boot.main.shutdown_5g_first || echo 1)" = 1 ] || exit 0
+	# The primary 5 GHz radio coordinates access with its 2.4 GHz peer.
+	# Leave the peer available until the primary AP and netdev are down.
+	failed=0
+	for band in 5g 2g; do
+		[ -f "/tmp/cudy-ap-$band.conf" ] || continue
+		dev=$(band_dev "$band")
+		if ! shutdown_ap "$band" "$dev"; then
+			echo "CUDY_WIFI_SHUTDOWN_${dev}_FAILED" > /dev/kmsg
+			failed=1
+		fi
+	done
+	[ "$failed" = 0 ] || exit 1
+	echo CUDY_WIFI_SHUTDOWN_COMPLETE > /dev/kmsg
+	exit 0
+	;;
+start|boot) ;;
+*) echo 'Usage: cudy-wifi-boot start|boot|status|shutdown (SSID/key changes require a new embedded profile and reboot)' >&2; exit 1 ;;
+esac
+
+[ "$(uci -q get cudy_wifi_boot.main.enabled || true)" = 1 ] || exit 0
+[ ! -f "$state/ready" ] || { echo 'Wi-Fi already started; reboot for configuration changes.'; exit 0; }
+resets=0
+if [ "$1" = boot ]; then
+	resets=$(resets_in_a_row)
+	[ "$resets" -lt 2 ] || {
+		say 'Wi-Fi stays off: its start reset the router twice in a row. The wired network is not affected.' \
+			'It starts again when the Wi-Fi settings change (LuCI: Network, Wi-Fi) or by hand: /etc/init.d/cudy-wifi-boot start'
+		exit 0
+	}
+	[ "$resets" = 0 ] || say 'the last Wi-Fi start ended in a reset of the router, trying once more'
 fi
-# The APs are running on allowed channels. Keep feeding the hardware watchdog.
-if grep -qx r82-cudy66-data /etc/cudy-storage-mode && [ -f /tmp/cudy-trial ] && [ ! -f /etc/cudy-keep ]; then
-	read -r now rest < /proc/uptime
-	deadline=$((${now%.*} + 600))
-	[ "$deadline" -ge 900 ] || deadline=900
-	echo "$deadline" > /proc/bcm96764_wdt_kick_secs
-else
-	echo 0 > /proc/bcm96764_wdt_kick_secs
+umask 077
+mkdir "$state" || { echo 'Wi-Fi startup already attempted this boot; inspect its log.' >&2; exit 1; }
+exec >> "$state/boot.log" 2>&1
+armed=0
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+
+cp /etc/config/cudy_wifi_boot "$state/"
+started_settings
+case "$country" in [A-Z][A-Z]) ;; *) echo 'Invalid Wi-Fi country code' >&2; exit 1 ;; esac
+for name in 5g 2g; do
+	load_band "$name" || band_failed "$name" "$error"
+done
+[ -n "$(bands_left)" ]
+kernel=$(uname -r)
+case "$kernel" in 6.6.144|6.12.112|6.12.123) ;; *) exit 1 ;; esac
+test ! -d /sys/module/wl
+test ! -d /sys/module/bcm_shim
+test ! -e /tmp/cudy-ap-2g.pid
+test ! -e /tmp/cudy-ap-5g.pid
+phase 'Waiting for LAN bridge'
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	[ ! -d /sys/class/net/br-lan ] || break
+	sleep 1
+done
+test -d /sys/class/net/br-lan
+arm
+phase 'Checking native compatibility'
+if [ "${kernel%.*}" = 6.12 ]; then
+	test "$(cat /sys/class/mtd/mtd3/name)" = image
+	case "$(cat /etc/cudy-storage-mode)" in
+	read-only-ubi)
+		flags=$(cat /sys/class/mtd/mtd3/flags)
+		test "$((flags & 0x400))" -eq 0
+		test -e /sys/class/ubi/ubi0 || ubiattach /dev/ubi_ctrl -m 3 -d 0
+		test "$(cat /sys/class/ubi/ubi0/ro_mode)" = 1
+		;;
+	private-overlay)
+		test -f /etc/cudy-public-release
+		test "$(cat /sys/class/ubi/ubi0_16/name)" = owrt_data
+		;;
+	r82-cudy66-data)
+		grep -Eqx 'cudy,wr3600[he]?-v1' /tmp/sysinfo/board_name
+		;;
+	*) exit 1 ;;
+	esac
+	test "$(cat /sys/class/ubi/ubi0/mtd_num)" = 3
 fi
-unset key_2g key_5g
+cudy-wifi-stage selftest
+phase 'Loading radio support'
+cudy-wifi-stage radios
+cudy-wifi-stage vendor-base
+cudy-wifi-stage probe
+test -f /tmp/cudy-wifi-test/selftest.passed
+test -f /tmp/cudy-wifi-test/cpu-attributes.passed
+grep -q 'SKB419_TX_ROOM PASS' /tmp/cudy-wifi-test/selftest.log
+test ! -e /tmp/cudy-wifi-test/aps.started
+# Resolve the radio GIC IDs before releasing any line and preserve the
+# vendor's release order.
+irqs_5g=$(radio_irqs 129 130 131 134 132) || { irqs_5g=''; band_failed 5g 'the radio is missing'; }
+irqs_2g=$(radio_irqs 139 140 141 144 142) || { irqs_2g=''; band_failed 2g 'the radio is missing'; }
+touch /tmp/cudy-wifi-test/aps.started
+for irq in $irqs_5g $irqs_2g; do
+	echo "$irq" > /sys/module/h30_irqgate/parameters/release
+done
+iw reg set "$country"
+sleep 1
+for name in $(bands_left); do
+	dev=$(band_dev "$name")
+	driver_country=$(wl66ctl "$dev" country "$country") || true
+	printf '%s regulatory domain: %s\n' "$dev" "$driver_country"
+	case "$driver_country" in
+	"country=$country ccode="[A-Z0-9][A-Z0-9]' revision='*) ;;
+	*) band_failed "$name" "the driver did not accept country $country" ;;
+	esac
+done
+for _ in 1 2 3 4 5; do
+	[ "$(linux_country)" != "$country" ] || break
+	sleep 1
+done
+[ "$(linux_country)" = "$country" ] || { echo "Linux did not load country $country" >&2; exit 1; }
+
+for name in $(bands_left); do
+	load_band "$name"
+	if [ "$width" = 160 ] && ! regulatory_allows_160 "$channel"; then
+		band_failed "$name" "Linux did not allow the requested 160 MHz block for $country"
+		continue
+	fi
+	attempt=1
+	until phy_channels_allowed "$band" "$dev" "$channel" "$width" "$chanspec"; do
+		if [ "$attempt" = 5 ]; then
+			band_failed "$name" "the radio rejected channel $channel at $width MHz for $country"
+			break
+		fi
+		attempt=$((attempt + 1))
+		sleep 1
+	done
+done
+
+phase 'Applying radio settings'
+for name in $(bands_left); do
+	load_band "$name"
+	wl66ctl "$dev" qtxpower "$((tx_power * 4))" || true
+done
+radio_retry_deadline=$(($(uptime_s) + 120))
+for name in $(bands_left); do
+	load_band "$name"
+	if ! configure_radio "$band" "$dev" "$width" "$standard" "$chanspec"; then
+		echo "$dev rejected the requested radio settings; continuing with AP startup" >&2
+		mark_fallback "$band" "$channel" "$width" "$standard"
+	fi
+done
+
+cac=0
+for name in $(bands_left); do
+	start_band "$name"
+done
+for name in $(bands_left); do
+	load_band "$name"
+	if [ "$(linux_country)" != "$country" ] ||
+	   ! verify_chanspec "$band" "$dev" "$chanspec" "$width" "$standard"; then
+		band_failed "$name" 'could not verify the running channel and country'
+		shutdown_ap "$name" "$dev" && stop_hostapd "$name" || true
+		rm -f "/tmp/cudy-ap-$name.conf"
+	fi
+done
+unset key
 # Match the CPUs assigned to the workers by the native WLAN shim.
 for unit in 0 1; do
 	cpu=$((unit + 2))
@@ -591,6 +738,14 @@ done
 if [ -x /etc/init.d/packet_steering ]; then
 	/etc/init.d/packet_steering reload || echo 'Packet steering reload failed' >&2
 fi
+for name in 5g 2g; do
+	[ ! -f "/tmp/cudy-ap-$name.conf" ] || touch "$state/started"
+done
+case "$(bands_left)" in
+'') exit 1 ;;
+5g) phase 'Only the 5 GHz AP started; live reconfiguration requires reboot' ;;
+2g) phase 'Only the 2.4 GHz AP started; live reconfiguration requires reboot' ;;
+*) phase 'Both APs started; live reconfiguration requires reboot' ;;
+esac
 touch "$state/ready"
-phase 'Both APs started; live reconfiguration requires reboot'
 echo CUDY_WIFI_BOOT_READY > /dev/kmsg
