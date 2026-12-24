@@ -72,6 +72,10 @@ facfd60ab2462a07ee251a7f6b329a2a7bfb22d784e66909b3ff220d03e3168a  meta-committed
 39fa3f193552e3c789a9cb08a178b9a66300cf9e7728daecad07b51f9fb64ff3  meta-committed2.bin
 EOF
 
+# downloads.openwrt.org has no bcm6764 target: apk update would fail on its feed
+grep -q "echo '%U/targets/%S/packages/packages.adb'; " "$O/include/feeds.mk" || die "feeds.mk: target feed not found"
+sed -i "/echo '%U\/targets\/%S\/packages\/packages.adb'; /d" "$O/include/feeds.mk"
+
 F=$O/package/system/fstools
 sed -i 's/^PKG_RELEASE:=1$/PKG_RELEASE:=2/' "$F/Makefile"
 grep -qx 'PKG_RELEASE:=2' "$F/Makefile" || die "fstools: PKG_RELEASE:=1 not found"
