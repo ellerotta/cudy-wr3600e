@@ -92,7 +92,7 @@ class Router {
 			["cudy-wifi-boot/files/cudy-wifi-security", "usr/libexec/cudy-wifi-security"],
 			["cudy-wifi-boot/files/cudy-wifi-boot", "usr/sbin/cudy-wifi-boot"],
 		]) s.put(to, s.local(readFileSync(join(PKG, from), "utf8")), 0o755);
-		s.image("etc/init.d/cudy-platform", (t) => t.replace("#!/bin/sh /etc/rc.common", "#!/bin/sh") + '\n"$1"\n');
+		s.image("etc/init.d/cudy-platform", (t) => t.replace(/^#!.*/, "#!/bin/sh") + '\n"$1"\n');
 		s.put("etc/init.d/packet_steering", `#!/bin/sh\necho "packet_steering $1" >> ${s.f}/calls\n`, 0o755);
 		s.put("usr/libexec/cudy-open-wifi-config", `#!/bin/sh\necho "config $*" >> ${s.f}/calls
 for b in 5g 2g; do uci set wireless.open$b.macaddr=x; done\n`, 0o755);
