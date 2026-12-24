@@ -130,7 +130,7 @@ done
 bsize=$(wc -c < "$BOOTFS")
 rsize=$(wc -c < "$ROOTFS")
 [ "$bsize" -le "$BOOTFS_MAX" ] || die "bootfs is $bsize bytes; over 27 LEB ($BOOTFS_MAX) it does not boot"
-# The factory rootfs1 is 184 LEB and our rootfs is bigger, so a fresh router
+# The factory rootfs1 is 184 LEB and this rootfs is bigger, so a fresh router
 # would refuse the write ("will not fit volume /dev/ubi0_4"). UBI can grow a
 # volume in place and the stock firmware ships ubirsvol, so do it before
 # anything is written: a router without free eraseblocks stays untouched.

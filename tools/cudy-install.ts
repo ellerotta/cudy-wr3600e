@@ -341,13 +341,13 @@ async function growVolume(ssh: Ssh, vol: string, need: number, apply: boolean) {
 		case "OK":
 			return;
 		case "GREW":
-			return say(`${vol} grown from ${first[1]} to ${first[2]} bytes (our image needs ${need})`);
+			return say(`${vol} grown from ${first[1]} to ${first[2]} bytes (the image needs ${need})`);
 		case "WOULDGROW":
-			return say(`${vol} holds ${first[1]} bytes; it would be grown to ${first[2]} (our image needs ${need})`);
+			return say(`${vol} holds ${first[1]} bytes; it would be grown to ${first[2]} (the image needs ${need})`);
 		case "NORSVOL":
-			die(`${vol} is too small for our image and this firmware has no ubirsvol to grow it. Nothing was written.`);
+			die(`${vol} is too small for the image and this firmware has no ubirsvol to grow it. Nothing was written.`);
 		case "NOSPACE":
-			die(`${vol} holds ${first[1]} bytes, our image needs ${first[2]}, and UBI has only ${first[4]} free eraseblocks (${first[3]} more are required).\n` +
+			die(`${vol} holds ${first[1]} bytes, the image needs ${first[2]}, and UBI has only ${first[4]} free eraseblocks (${first[3]} more are required).\n` +
 				"     Nothing was written. This router's flash layout leaves no room; please report it with the output of 'ubinfo -a'.");
 	}
 	die(`could not resize ${vol}: ${out}`);
@@ -588,7 +588,7 @@ export class StockWeb {
 // ---------------------------------------------------------------------------
 // --to-stock
 // ---------------------------------------------------------------------------
-/** Switch back to the factory firmware from OUR firmware (root SSH on port
+/** Switch back to the factory firmware from THIS firmware (root SSH on port
  * 22, password auth). Uses /usr/bin/cudy-update on the router when present,
  * otherwise writes the slot metadata itself. */
 async function toStock(a: Args, deps: Deps) {
@@ -749,13 +749,13 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 		const pubkey = (await Bun.file(key + ".pub").text()).trim();
 		const web = new StockWeb(deps, "http://" + a.router, a.password ?? deps.readPassword("stock web UI admin password: "));
 		await web.login();
-		// SSH may already be up with somebody else's key. Never assume: try our
+		// SSH may already be up with somebody else's key. Never assume: try this host's
 		// own key first and install it only when it is not accepted.
 		let needBootstrap = true;
 		if (await deps.portOpen(a.router, SSH_PORT)) {
-			say(`root SSH already answers on ${a.router}:${SSH_PORT} - checking our key`);
+			say(`root SSH already answers on ${a.router}:${SSH_PORT} - checking this host's key`);
 			if ((await new Ssh(deps, a.router, SSH_PORT, key).run("true", false)).code === 0) {
-				say("our key is already authorised");
+				say("this host's key is already authorised");
 				needBootstrap = false;
 			}
 		}
@@ -770,7 +770,7 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 				"/bin/mkdir -p /tmp/cudy-ssh;" +
 				"test -s /tmp/cudy-ssh/h||/usr/bin/dropbearkey -t ed25519 -f /tmp/cudy-ssh/h >/dev/null 2>&1;" +
 				`/usr/sbin/dropbear -r /tmp/cudy-ssh/h -p ${SSH_PORT}`;
-			say("installing our key through the OpenVPN config injection");
+			say("installing this host's key through the OpenVPN config injection");
 			await web.runCommand(cmd);
 			const probe = new Ssh(deps, a.router, SSH_PORT, key);
 			let i = 0;
@@ -779,13 +779,13 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 				await deps.sleep(3);
 			}
 			if (i === 40)
-				die(`root SSH did not accept our key on ${a.router}:${SSH_PORT}.\n` +
+				die(`root SSH did not accept this host's key on ${a.router}:${SSH_PORT}.\n` +
 					"The OpenVPN config injection is the documented way in, so if it\n" +
 					"failed the web UI probably rejected the profile (check the VPN\n" +
 					"page) or the dropbear start command did not run. Re-flash the\n" +
 					"stock firmware, then run --ssh-only again. (The web password and\n" +
 					"the stock firmware itself are fine if the login above succeeded.)");
-			say(`root SSH accepted our key (took ~${i * 3} s)`);
+			say(`root SSH accepted this host's key (took ~${i * 3} s)`);
 		}
 	}
 
@@ -850,7 +850,7 @@ export async function install(a: Args, deps: Deps): Promise<void> {
 	say("copied, checksums match");
 
 	// ---- 4: make sure the volumes are big enough ---------------------------
-	// The factory rootfs1 is 184 LEB (23 363 584 bytes) and our rootfs is
+	// The factory rootfs1 is 184 LEB (23 363 584 bytes) and this rootfs is
 	// larger, so a fresh router refuses the write with "will not fit volume
 	// /dev/ubi0_4". UBI can grow a volume in place and the stock firmware
 	// ships ubirsvol, so do that first - before anything is written, so a

@@ -216,7 +216,7 @@ static int vlan_set(u16 vid, u32 members, u32 untag)
 	if (!ret)
 		ret = vt_op(VTA_CMD_WRITE);
 	/* read it back: a silent mismatch here would mean the register map is
-	 * not what we think it is, and enabling 802.1Q would cut the LAN */
+	 * not what it is taken for, and enabling 802.1Q would cut the LAN */
 	if (!ret)
 		ret = sw_wreg(B53_ARLIO_PAGE, B53_VT_INDEX, vid, 2);
 	if (!ret)

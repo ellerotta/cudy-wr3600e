@@ -1,6 +1,6 @@
 #!/bin/sh
 # Keep the firmware of a trial boot (cudy-install.ts, install-on-router.sh,
-# update-from-release.sh, LuCI): commit the slot we are running from. A trial
+# update-from-release.sh, LuCI): commit the running slot. A trial
 # leaves the old slot committed, so without this the next reset of any kind
 # returns to the old firmware (the loader boots the committed slot; see
 # /lib/preinit/77_cudy_trial). On any other boot it only repairs metadata
