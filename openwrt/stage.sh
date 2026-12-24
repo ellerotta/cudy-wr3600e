@@ -151,7 +151,12 @@ cp "$PT"/port66/leds66/leds-bca-cled.c "$E/"
 cp -R "$S/package/." "$P/"
 cp "$PT"/port66/cascade66/cascade6764.c "$P/cudy-h-wan/src/"
 open_sel=()
+rm -rf "$O/files"
 if [ -n "${B43_COMMIT:-}" ]; then
+	# the feed's sing-box with neon ciphers, built by sota-crypto/build.sh: over the feed's own
+	echo "040368cf21d07d352726f8e9a715139425331c028b6323b9d8efc49ffc76d5e3  $DL/sing-box-neon" | sha256sum -c --quiet
+	install -D -m 0755 "$DL/sing-box-neon" "$O/files/usr/bin/sing-box"
+	echo "sing_box=1.13.21 with neon ciphers" >> "$T/base-files/etc/cudy-release"
 	mkdir -p "$P/cudy-open-wifi/src/b43-next"
 	git -C /work/b43-next archive "$B43_COMMIT" | tar -x -C "$P/cudy-open-wifi/src/b43-next"
 	open_sel=(CONFIG_PACKAGE_kmod-cudy-mac80211=y CONFIG_PACKAGE_kmod-cudy-open-wifi=y)
