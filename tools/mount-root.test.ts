@@ -128,4 +128,19 @@ describe("80_mount_root", () => {
 		expect(r.state()).toBe("ram");
 		expect(r.s.calls().some((c) => c.startsWith("ubimkvol"))).toBe(false);
 	});
+	test("a volume whose file system may grow takes the flash that became free, before it is mounted", () => {
+		for (const [free, most, lebs] of [[182, 998, 380], [182, 300, 300], [182, 230, 0], [39, 998, 0], [10, 998, 0]] as const) {
+			const r = router(true, { free, rootfs1: 197, rootfs2: 213 });
+			const sb = Buffer.alloc(4096);
+			sb.writeUInt32LE(0x06101831, 0);
+			sb.writeUInt32LE(most, 44);
+			r.s.put("dev/ubi0_0", sb);
+			r.s.put("sys/class/ubi/ubi0_0/reserved_ebs", "230\n");
+			r.s.fake("ubirsvol", `echo "ubirsvol $3 $5" >> "$F/calls"; exit \${NOGROW:-0}`);
+			expect(r.boot({ NOGROW: most === 300 ? "1" : "0" }).out).toBe("");
+			expect(r.s.calls().slice(0, lebs ? 2 : 1)).toEqual([...(lebs ? [`ubirsvol 0 ${lebs * 126976}`] : []), "ubifs rw"]);
+			expect(r.state()).toBe("ok");
+			expect(r.overlays()).toEqual(NORMAL);
+		}
+	});
 });

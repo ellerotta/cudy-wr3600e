@@ -43,12 +43,18 @@ find_cudy_vol() {
 	return 1
 }
 
-# size of a new volume in bytes: what is free without the blocks the smaller
-# rootfs needs to grow to the size of the other one, and 16 more for growth
-cudy_new_volume_size() {
-	local u=/sys/class/ubi free a b n
+# the free eraseblocks without those the smaller rootfs needs to grow to the
+# size of the other one, and 16 more for growth
+cudy_free_lebs() {
+	local u=/sys/class/ubi free a b
 	free=$(cat "$u/ubi0/avail_eraseblocks") a=$(cat "$u/ubi0_4/reserved_ebs") b=$(cat "$u/ubi0_6/reserved_ebs")
-	n=$((free - (a > b ? a - b : b - a) - 16))
+	echo $((free - (a > b ? a - b : b - a) - 16))
+}
+
+# size of a new volume in bytes
+cudy_new_volume_size() {
+	local u=/sys/class/ubi free n
+	free=$(cat "$u/ubi0/avail_eraseblocks") n=$(cudy_free_lebs)
 	[ "$n" -le "$CUDY_VOL_LEBS_MAX" ] || n=$CUDY_VOL_LEBS_MAX
 	[ "$n" -ge "$CUDY_VOL_LEBS_MIN" ] || n=$CUDY_VOL_LEBS_MIN
 	[ "$free" -ge "$n" ] || {
@@ -56,6 +62,21 @@ cudy_new_volume_size() {
 		return 1
 	}
 	echo $((n * $(cat "$u/ubi0/eraseblock_size")))
+}
+
+# A file system of mkfs.ubifs may grow with its volume, up to the max_leb_cnt
+# in its superblock; one that the kernel made keeps its first size. UBI resizes
+# a volume only while nothing has it open, that is here.
+cudy_grow_volume() { # $1: its device
+	local u=/sys/class/ubi have max n
+	[ "$(hexdump -n 4 -e '1/4 "%x"' "$1" 2>/dev/null)" = 6101831 ] || return 0
+	max=$(hexdump -s 44 -n 4 -e '1/4 "%u"' "$1")
+	have=$(cat "$u/${1##*/}/reserved_ebs")
+	n=$((have + $(cudy_free_lebs)))
+	[ "$n" -le "$max" ] || n=$max
+	[ $((n - have)) -ge 8 ] || return 0
+	ubirsvol /dev/ubi0 -n "${1##*_}" -s $((n * $(cat "$u/ubi0/eraseblock_size"))) >/dev/null 2>&1 &&
+		cudy_log "$CUDY_VOL_NAME grew from $have to $n eraseblocks"
 }
 
 # factoryreset leaves this mark (fstools' FS_STATE_PENDING); finish what it began
@@ -87,6 +108,7 @@ cudy_mount_volume() {
 		dev="$(find_cudy_vol)" || return 1
 	}
 	grep -qw ubifs /proc/filesystems || return 1
+	cudy_grow_volume "$dev"
 	cudy_state=ok
 	mount -t ubifs -o rw,noatime "$dev" /overlay 2>/dev/null || {
 		mount -t ubifs -o ro,noatime "$dev" /overlay 2>/dev/null || return 1
