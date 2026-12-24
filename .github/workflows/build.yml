@@ -31,8 +31,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - name: Install dtc and shellcheck
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends device-tree-compiler shellcheck
+      - name: Install dtc, shellcheck and busybox
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends device-tree-compiler shellcheck busybox-static
       - name: Scrub check
         run: scripts/scrub-check.sh
       - name: Tests
@@ -50,7 +50,8 @@ jobs:
             openwrt/files/usr/libexec/cudy-overlay-tidy openwrt/files/usr/libexec/rpcd/* openwrt/files/lib/upgrade/platform.sh openwrt/files/lib/preinit/* \
             openwrt/files/etc/init.d/cudy-platform openwrt/files/etc/uci-defaults/* openwrt/files/etc/board.d/* \
             openwrt/files/etc/hotplug.d/iface/* \
-            openwrt/package/cudy-eth/files/* openwrt/package/cudy-e-wan/files/* openwrt/package/cudy-h-wan/files/*
+            openwrt/package/cudy-eth/files/* openwrt/package/cudy-e-wan/files/* openwrt/package/cudy-h-wan/files/* \
+            openwrt/package/cudy-wifi-boot/files/cudy-wifi-* openwrt/package/cudy-wifi-compat/files/*
 
   build:
     needs: checks
