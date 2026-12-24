@@ -138,6 +138,7 @@ class Router {
 		this.install("cudy-wifi-compat/files/cudy-wifi-stage", "usr/sbin/cudy-wifi-stage.sh");
 		this.install("cudy-wifi-boot/files/cudy-wifi-boot.init", "etc/init.d/cudy-wifi-boot");
 		this.install("cudy-wifi-boot/files/cudy-wifi-security", "usr/libexec/cudy-wifi-security");
+		this.install("cudy-wifi-boot/files/cudy-wifi-mark", "usr/libexec/cudy-wifi-mark");
 		this.install("../files/etc/init.d/cudy-platform", "etc/init.d/cudy-platform.sh");
 		this.put("etc/init.d/cudy-platform", `#!/bin/sh\n. ${this.f}/etc/init.d/cudy-platform.sh\n"$1"\n`, 0o755);
 		this.put("etc/cudy-storage-mode", "r82-cudy66-data\n");

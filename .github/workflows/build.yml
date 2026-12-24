@@ -51,7 +51,8 @@ jobs:
             openwrt/files/etc/init.d/cudy-platform openwrt/files/etc/uci-defaults/* openwrt/files/etc/board.d/* \
             openwrt/files/etc/hotplug.d/iface/* \
             openwrt/package/cudy-eth/files/* openwrt/package/cudy-e-wan/files/* openwrt/package/cudy-h-wan/files/* \
-            openwrt/package/cudy-wifi-boot/files/cudy-wifi-* openwrt/package/cudy-wifi-compat/files/*
+            openwrt/package/cudy-wifi-boot/files/cudy-wifi-* openwrt/package/cudy-wifi-compat/files/* \
+            openwrt/package/cudy-open-wifi/files/cudy-open-wifi openwrt/package/cudy-open-wifi/files/*.init openwrt/package/cudy-open-wifi/files/*.hotplug
 
   build:
     needs: checks

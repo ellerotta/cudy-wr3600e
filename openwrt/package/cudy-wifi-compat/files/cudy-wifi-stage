@@ -69,6 +69,27 @@ factory_identity() {
 	cp "$device/board.nvm" /lib/firmware/cudy/board.nvm
 }
 
+# the addresses, and the board's nvm where request_firmware finds it
+board_identity() {
+	board=$(cat /tmp/sysinfo/board_name)
+	case "$board" in
+	cudy,wr3600-v1 | cudy,wr3600h-v1 | cudy,wr3600e-v1) ;;
+	*) exit 1 ;;
+	esac
+	if [ "$board" = cudy,wr3600-v1 ] && factory_identity; then
+		echo 'Wi-Fi identity: factory calibration volume cudy_device'
+	else
+		ET0_MAC=$(cat /sys/class/net/eth1/address)
+		WL0_MAC=$(mac_add "$ET0_MAC" 2)
+		WL1_MAC=$(mac_add "$ET0_MAC" 3)
+		for mac in "$ET0_MAC" "$WL0_MAC" "$WL1_MAC"; do
+			mac_ok "$mac" || exit 1
+		done
+		mkdir -p /lib/firmware/cudy
+		cp /usr/share/cudy-wifi/r82-board.nvm /lib/firmware/cudy/board.nvm
+	fi
+}
+
 check_cpu_attributes() {
 	[ ! -d /sys/module/h30_rx_snapshot ] || { echo 'RX diagnostic already loaded; save logs'; exit 1; }
 	load h30_rx_snapshot cpu_only=1
@@ -97,6 +118,12 @@ status)
 	ip -br link
 	iw dev
 	;;
+identity)
+	# for the open driver: the last line is the 5 GHz and the 2.4 GHz address
+	grep -qx r82-cudy66-data /etc/cudy-storage-mode
+	board_identity
+	echo "$WL0_MAC $WL1_MAC"
+	;;
 selftest)
 	kernel=$(uname -r)
 	case "$kernel" in
@@ -107,23 +134,7 @@ selftest)
 	[ ! -d /sys/module/bcm_shim ] || { echo 'Shim already loaded; self-tests require a fresh RAM boot'; exit 1; }
 	check_cpu_attributes
 	if grep -qx r82-cudy66-data /etc/cudy-storage-mode 2>/dev/null; then
-		board=$(cat /tmp/sysinfo/board_name)
-		case "$board" in
-		cudy,wr3600-v1 | cudy,wr3600h-v1 | cudy,wr3600e-v1) ;;
-		*) exit 1 ;;
-		esac
-		if [ "$board" = cudy,wr3600-v1 ] && factory_identity; then
-			echo 'Wi-Fi identity: factory calibration volume cudy_device'
-		else
-			ET0_MAC=$(cat /sys/class/net/eth1/address)
-			WL0_MAC=$(mac_add "$ET0_MAC" 2)
-			WL1_MAC=$(mac_add "$ET0_MAC" 3)
-			for mac in "$ET0_MAC" "$WL0_MAC" "$WL1_MAC"; do
-				mac_ok "$mac" || exit 1
-			done
-			mkdir -p /lib/firmware/cudy
-			cp /usr/share/cudy-wifi/r82-board.nvm /lib/firmware/cudy/board.nvm
-		fi
+		board_identity
 	elif [ -f /etc/cudy-public-release ] || [ "${kernel%.*}" = 6.12 ]; then
 		umask 077
 		device=/tmp/cudy-device

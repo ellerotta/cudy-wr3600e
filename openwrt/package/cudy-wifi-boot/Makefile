@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cudy-wifi-boot
-PKG_RELEASE:=18
+PKG_RELEASE:=19
 PKG_LICENSE:=GPL-2.0-only
 
 include $(INCLUDE_DIR)/package.mk
@@ -26,6 +26,7 @@ define Package/cudy-wifi-boot/install
 	$(INSTALL_BIN) ./files/cudy-wifi-boot.init $(1)/etc/init.d/cudy-wifi-boot
 	$(INSTALL_BIN) ./files/cudy-wifi-watch.init $(1)/etc/init.d/cudy-wifi-watch
 	$(INSTALL_BIN) ./files/cudy-wifi-boot $(1)/usr/sbin/
+	$(INSTALL_DATA) ./files/cudy-wifi-mark $(1)/usr/libexec/
 	$(INSTALL_DATA) ./files/cudy-wifi-security $(1)/usr/libexec/
 	$(INSTALL_CONF) ./files/cudy_wifi_boot $(1)/etc/config/
 endef

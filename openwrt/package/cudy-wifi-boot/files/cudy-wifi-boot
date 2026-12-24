@@ -1,13 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
+# shellcheck disable=SC2154
 set -eu
 export LC_ALL=C
 . /usr/libexec/cudy-wifi-security
+. /usr/libexec/cudy-wifi-mark
 state=/tmp/cudy-wifi-boot
-# "resets profile", on flash from before the first module until the start came to
-# an end: a boot that finds it was reset by the start before
-mark=/etc/cudy-wifi-boot.trying
-wdt=/proc/bcm96764_wdt_kick_secs
 # the settings page and cudy-wifi-apply hold it too
 lock=/tmp/cudy-wifi-settings.lock
 
@@ -30,21 +28,6 @@ band_dev() {
 	5g) echo wl0 ;;
 	2g) echo wl1 ;;
 	esac
-}
-
-# other settings and another firmware are worth another try
-profile_id() {
-	cat /etc/config/cudy_wifi_boot /etc/cudy-release | sha256sum | cut -d ' ' -f 1
-}
-
-resets_in_a_row() {
-	local resets='' profile=''
-	[ ! -f "$mark" ] || read -r resets profile < "$mark" || true
-	case "$resets" in
-	[1-9]) [ "$profile" = "$(profile_id)" ] || resets=0 ;;
-	*) resets=0 ;;
-	esac
-	echo "$resets"
 }
 
 # the settings this boot started with: a save after that waits for the next one
@@ -544,28 +527,11 @@ check_aps() {
 	done
 }
 
-uptime_s() {
-	local up rest
-	read -r up rest < /proc/uptime
-	echo "${up%.*}"
-}
-
-# the hardware watchdog resets the router if the start hangs: 300 s from now,
-# but no later than a trial boot's own deadline
-deadline() {
-	local now end
-	now=$(uptime_s)
-	end=$((now + 300))
-	if [ -f /tmp/cudy-trial ] && [ "$now" -lt 900 ] && [ "$end" -gt 900 ]; then end=900; fi
-	echo "$end" > "$wdt"
-}
-
 # from here to the end of the script a reset is the start's
 arm() {
 	armed=1
-	{ echo "$((resets + 1)) $(profile_id)" > "$mark.new" && mv -f "$mark.new" "$mark"; } ||
+	write_mark "$((resets + 1))" ||
 		say "no room for $mark: a reset by the Wi-Fi start will not be counted"
-	sync
 	deadline
 }
 
@@ -598,6 +564,8 @@ status)
 	elif [ -d "$state" ]; then
 		printf 'Wi-Fi startup phase: '
 		cat "$state/phase" 2>/dev/null || true
+	elif [ -d /tmp/cudy-open-wifi ]; then
+		cudy-open-wifi status || exit 1
 	elif [ "$(resets_in_a_row)" -ge 2 ]; then
 		echo 'Wi-Fi is off: its start reset the router twice in a row. Change the Wi-Fi settings or run /etc/init.d/cudy-wifi-boot start.'
 		exit 1
@@ -653,6 +621,7 @@ start|boot) ;;
 esac
 
 [ "$(uci -q get cudy_wifi_boot.main.enabled || true)" = 1 ] || exit 0
+[ ! -d /tmp/cudy-open-wifi ] || { echo 'The radios are the open driver'"'"'s for this boot.'; exit 0; }
 [ ! -f "$state/ready" ] || { echo 'Wi-Fi already started; reboot for configuration changes.'; exit 0; }
 resets=0
 if [ "$1" = boot ]; then

@@ -1,0 +1,4 @@
+# the packet steering service runs before the radios are there, and netifd sends
+# no event when it makes their interfaces
+[ "$ACTION" = add ] && [ -d /tmp/cudy-open-wifi ] && [ -e "/sys/class/net/$INTERFACE/phy80211" ] &&
+	/etc/init.d/packet_steering reload

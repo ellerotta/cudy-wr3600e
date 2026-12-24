@@ -66,6 +66,7 @@ pack() { # [tag]
 		[ -f "$OUT/$f" ] || die "$OUT/$f missing; run ./build.sh first"
 	done
 	(cd "$OUT" && sha256sum -c --quiet SHA256SUMS) || die "$OUT does not match its SHA256SUMS"
+	[ -z "$tag" ] || ! grep -q '^open_wifi=' "$OUT/cudy-release" || die "the image has the open wi-fi driver (OPEN_WIFI=1), which is not for a release"
 	inside=$(sed -n 's/^version=//p' "$OUT/cudy-release")
 	[ "$inside" = "$ver" ] || die "the image says version '$inside', expected '$ver' (build with VER=$ver)"
 

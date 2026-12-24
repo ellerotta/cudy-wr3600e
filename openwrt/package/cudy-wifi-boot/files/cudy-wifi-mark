@@ -1,0 +1,45 @@
+# shellcheck shell=ash
+# SPDX-License-Identifier: GPL-2.0-only
+# what the starts of the vendor's and of the open driver share: the count of
+# resets in a row and the hardware watchdog
+# "resets profile [step]", on flash from before the first module until the start came to
+# an end: a boot that finds it was reset by the start before. step is the open driver's
+# shellcheck disable=SC2034
+mark=/etc/cudy-wifi-boot.trying
+wdt=/proc/bcm96764_wdt_kick_secs
+
+uptime_s() {
+	local up rest
+	read -r up rest < /proc/uptime
+	echo "${up%.*}"
+}
+
+# other settings and another firmware are worth another try
+profile_id() {
+	cat /etc/config/cudy_wifi_boot /etc/cudy-release | sha256sum | cut -d ' ' -f 1
+}
+
+resets_in_a_row() {
+	local resets='' profile=''
+	[ ! -f "$mark" ] || read -r resets profile _ < "$mark" || true
+	case "$resets" in
+	[1-9]) [ "$profile" = "$(profile_id)" ] || resets=0 ;;
+	*) resets=0 ;;
+	esac
+	echo "$resets"
+}
+
+write_mark() {
+	{ echo "$1 $(profile_id)${2:+ $2}" > "$mark.new" && mv -f "$mark.new" "$mark"; } || return 1
+	sync
+}
+
+# the hardware watchdog resets the router if the start hangs: $1 or 300 s from now,
+# but no later than a trial boot's own deadline
+deadline() {
+	local now end
+	now=$(uptime_s)
+	end=$((now + ${1:-300}))
+	if [ -f /tmp/cudy-trial ] && [ "$now" -lt 900 ] && [ "$end" -gt 900 ]; then end=900; fi
+	echo "$end" > "$wdt"
+}

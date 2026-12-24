@@ -143,6 +143,15 @@ echo "e5e339f0239689570310949e3cb9bd0edf988e76dbc5b451cb220640eb7bb413  $E/merli
 cp "$PT"/port66/leds66/leds-bca-cled.c "$E/"
 cp -R "$S/package/." "$P/"
 cp "$PT"/port66/cascade66/cascade6764.c "$P/cudy-h-wan/src/"
+open_sel=()
+if [ -n "${B43_COMMIT:-}" ]; then
+	mkdir -p "$P/cudy-open-wifi/src/b43-next"
+	git -C /work/b43-next archive "$B43_COMMIT" | tar -x -C "$P/cudy-open-wifi/src/b43-next"
+	open_sel=(CONFIG_PACKAGE_kmod-cudy-mac80211=y CONFIG_PACKAGE_kmod-cudy-open-wifi=y)
+	echo "open_wifi=b43-next $B43_COMMIT" >> "$T/base-files/etc/cudy-release"
+else
+	rm -rf "$P/cudy-mac80211" "$P/cudy-open-wifi"
+fi
 cp "$DL/blackfin_b0_firmware.bin" "$P/cudy-h-wan/files/"
 
 seed=$(mktemp)
@@ -187,7 +196,8 @@ sel=(CONFIG_TARGET_bcm6764=y CONFIG_TARGET_bcm6764_generic=y CONFIG_TARGET_bcm67
 	CONFIG_PACKAGE_kmod-cudy-radio-bus=y
 	CONFIG_PACKAGE_kmod-cudy-native-cfg80211=y CONFIG_PACKAGE_kmod-cudy-wifi-compat=y
 	CONFIG_PACKAGE_kmod-cudy-wifi-vendor=y CONFIG_PACKAGE_iw=y CONFIG_PACKAGE_cudy-wifi-boot=y
-	CONFIG_PACKAGE_wpad-basic-mbedtls=y CONFIG_PACKAGE_wifi-scripts=y CONFIG_PACKAGE_cudy-wifi-settings=y)
+	CONFIG_PACKAGE_wpad-basic-mbedtls=y CONFIG_PACKAGE_wifi-scripts=y CONFIG_PACKAGE_cudy-wifi-settings=y
+	"${open_sel[@]}")
 printf '%s\n' "${sel[@]}" > .config
 make defconfig > "$L/defconfig.log" 2>&1
 for o in "${sel[@]}"; do

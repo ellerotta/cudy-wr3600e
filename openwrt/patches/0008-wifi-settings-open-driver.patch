@@ -1,0 +1,42 @@
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-settings/files/menu.json b/kernel/independent/openwrt/package/cudy-wifi-settings/files/menu.json
+index aa6ae96..b279f63 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-settings/files/menu.json
++++ b/kernel/independent/openwrt/package/cudy-wifi-settings/files/menu.json
+@@ -3,6 +3,6 @@
+     "title": "Wi-Fi",
+     "order": 17,
+     "action": { "type": "view", "path": "network/cudy_wifi_settings_v8" },
+-    "depends": { "acl": ["luci-cudy-wifi-settings"] }
++    "depends": { "acl": ["luci-cudy-wifi-settings"], "fs": { "/tmp/cudy-open-wifi": "absent" } }
+   }
+ }
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+index 9ac0cca..f262e95 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
++++ b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+@@ -63,6 +63,7 @@ struct profile {
+ 	char revision[65], country[3];
+ 	int shutdown_5g_first;
+ 	bool shared_credentials;
++	bool open_driver;
+ };
+ 
+ static void option_key(char key[32], const char *name, int band)
+@@ -270,6 +271,8 @@ static bool load_profile(struct profile *p)
+ 		const char *shutdown = uci_lookup_option_string(ctx, main, "shutdown_5g_first");
+ 		const char *shared = uci_lookup_option_string(ctx, main, "shared_credentials");
+ 		p->shared_credentials = shared && !strcmp(shared, "1");
++		const char *driver = uci_lookup_option_string(ctx, main, "driver");
++		p->open_driver = driver && !strcmp(driver, "open");
+ 		p->shutdown_5g_first = 1;
+ 		unconfigured = enabled && !strcmp(enabled, "0") && !access(INITIAL_SETUP, F_OK);
+ 		good = enabled && (!strcmp(enabled, "1") || unconfigured) &&
+@@ -653,6 +656,8 @@ static bool atomic_save(const struct profile *p)
+ 	bool ok = !fchmod(fd, 0600) && !fchown(fd, 0, 0);
+ 	if (ok) ok = fprintf(f, "config boot 'main'\n\toption enabled '1'\n\toption country '%s'\n"
+ 		"\toption shutdown_5g_first '%d'\n", p->country, p->shutdown_5g_first) > 0;
++	if (ok && p->open_driver)
++		ok = fputs("\toption driver 'open'\n", f) >= 0;
+ 	if (ok && p->shared_credentials)
+ 		ok = fputs("\toption shared_credentials '1'\n", f) >= 0;
+ 	for (int i = 0; ok && i < 2; i++) {
