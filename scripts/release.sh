@@ -3,7 +3,7 @@
 #
 #   scripts/release.sh version [TAG]   print the version for TAG (v25.12.7-1
 #                                      -> 25.12.7-1: the OpenWrt release of
-#                                      build.sh and our build number on it),
+#                                      build.sh and my build number on it),
 #                                      or a dev version of HEAD
 #   scripts/release.sh pack [TAG]      fill $WORK/release from $WORK/out
 #
@@ -42,7 +42,7 @@ version() { # [tag]
 	elif [[ $1 == "v$base-"* && ${1#"v$base-"} =~ ^[1-9][0-9]*$ ]]; then
 		echo "${1#v}"
 	else
-		die "tag '$1' is not v$base-N (the OpenWrt release of build.sh and our build number)"
+		die "tag '$1' is not v$base-N (the OpenWrt release of build.sh and the build number)"
 	fi
 }
 
@@ -110,7 +110,7 @@ rootfs for all three and a bootfs per board (\`cudy-wr3600-bootfs-r77.itb\`,
 bootfs of the board it runs on and refuses another board's. The WR3600 and
 WR3600H images are untested on this series. From stock, install with
 \`cudy-install.ts\` from the tagged source. A router on an
-OpenWrt 25.12 image of ours takes the tar through LuCI's "Flash new
+OpenWrt 25.12 image of mine takes the tar through LuCI's "Flash new
 firmware" or \`sysupgrade\`. Both are a one-time trial boot until you keep it. From the 24.10 images
 (v0.1.x) use the two files with \`COMMIT=no update-from-release.sh\`, see
 INSTALL.md.
@@ -129,7 +129,7 @@ asuswrt-merlin.ng (https://github.com/RMerl/asuswrt-merlin.ng, commit
 $(sed -n 's/^MERLIN_COMMIT=//p' "$HERE/build.sh"), bcmdrivers/opensource/phy). Sources:
 OpenWrt $(sed -n 's/^OPENWRT_TAG=//p' "$HERE/build.sh"), the 25.12 port
 ($(sed -n 's/^TP_URL=//p' "$HERE/build.sh")), the 24.10 port and its release source
-tarball, and this repository at the tag for everything we added.
+tarball, and this repository at the tag for everything I added.
 EOF
 	} > "$WORK/release-notes.md"
 	echo "release files in $REL:"

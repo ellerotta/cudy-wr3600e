@@ -152,7 +152,7 @@ async function its(kernelPath: string, dtbPath: string, timestamp: string, out: 
 
 async function verify(fit: string, kernelPath: string, dtbPath: string) {
 	verifyFit(props(await read(fit)), await read(kernelPath), await read(dtbPath));
-	console.log("FIT: our kernel and device tree, hashes correct, layout as the loader expects");
+	console.log("FIT: the built kernel and device tree, hashes correct, layout as the loader expects");
 }
 
 if (import.meta.main) {

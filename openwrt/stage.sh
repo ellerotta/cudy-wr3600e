@@ -14,6 +14,8 @@ die() { printf 'stage.sh: %s\n' "$*" >&2; exit 1; }
 git -C "$O" reset -q --hard "$OPENWRT_COMMIT"
 git -C "$O" clean -q -fd -- target package include scripts config toolchain tools
 rm -rf "$T" "$P"
+# the image takes the highest version it finds here, also one that another branch left
+rm -f "$O"/bin/packages/*/base/*cudy-*.apk "$O"/bin/targets/*/*/packages/*cudy-*.apk
 git -C "$TP" reset -q --hard "$TP_COMMIT"
 git -C "$TP" clean -q -fdx
 git -C "$PT" reset -q --hard "$PORT_COMMIT"

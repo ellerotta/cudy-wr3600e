@@ -4,17 +4,17 @@
 # update-from-release.sh - update a Cudy WR3600E that ALREADY runs this
 # firmware (OpenWrt 25.12 / Linux 6.12) to a newer bootfs/rootfs.
 #
-#   scp -O cudy-wr3600-sysupgrade-X.Y.Z.tar root@192.168.10.1:/tmp/
+#   scp -O cudy-wr3600-sysupgrade-VERSION.tar root@192.168.10.1:/tmp/
 #   ssh root@192.168.10.1 'sh /usr/bin/update-from-release.sh \
-#       /tmp/cudy-wr3600-sysupgrade-X.Y.Z.tar'
+#       /tmp/cudy-wr3600-sysupgrade-VERSION.tar'
 #
 # How it works (A/B): the running rootfs is served by a ubiblock device on its
 # own UBI volume, and a volume that is in use CANNOT be rewritten - the first
 # version of this script tried exactly that and died with
 # "UBI_IOCVOLUP: Device or resource busy" (verified on hardware). So the new
 # images go into the OTHER slot, which is idle, are verified by reading them
-# back, and the board boots that slot once, as a trial: the slot we were
-# running from stays untouched and committed, so any reset returns to it until
+# back, and the board boots that slot once, as a trial: the running slot
+# stays untouched and committed, so any reset returns to it until
 # "cudy-trial-keep --yes" on the new firmware. COMMIT=yes points the bootloader
 # metadata at the new slot at once, untested.
 #
@@ -102,7 +102,7 @@ img=$(image_board "$BOOTFS")
 [ "$board" = "$img" ] || bad "this is a $board board but the bootfs is built for ${img:-no known board}; refusing"
 
 # ---------------------------------------------------------------------------
-# Which slot are we running from? The mounted squashfs is the only reliable
+# Which slot is running? The mounted squashfs is the only reliable
 # answer - U-Boot's bootargs named the committed slot even when the preinit
 # had fallen back to the other one (verified on hardware). The preinit writes
 # the device to /tmp/.cudy-rootdev because inside sysupgrade's ramfs neither
@@ -140,13 +140,17 @@ blk_up() {
 		command -v ubiblock >/dev/null || return 1
 		ubiblock -c "$RVOL" >/dev/null 2>&1 || return 1
 		BLK_MADE=1
+		# not left to procd: it waits for this script while LuCI has an image
+		# checked, and it is gone when sysupgrade writes
+		dev=$(cat "/sys/class/block/${UBIBLK##*/}/dev")
+		mknod "$UBIBLK" b "${dev%:*}" "${dev#*:}" 2>/dev/null || true
 	fi
-	i=0; while [ ! -b "$UBIBLK" ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done
 	[ -b "$UBIBLK" ]
 }
 blk_down() {
 	[ -n "$BLK_MADE" ] || return 0
 	ubiblock -r "$RVOL" >/dev/null 2>&1 || say "WARNING: could not remove $UBIBLK again"
+	rm -f "$UBIBLK"
 	BLK_MADE=
 }
 
@@ -239,7 +243,7 @@ cudy_meta_repair || die "the metadata copies differ ('$META1'/'$META2') and coul
 
 # ---------------------------------------------------------------------------
 # Does it fit? The factory rootfs volumes are sized to the factory image
-# (rootfs2 = 190 LEB on the bench board, 213 KB short of our rootfs - found
+# (rootfs2 = 190 LEB on the bench board, 213 KB short of this rootfs - found
 # when the first sysupgrade failed with UBI_IOCVOLUP: Invalid argument). Grow
 # the target volume when needed; UBI had 32 free PEBs on that board.
 # ---------------------------------------------------------------------------
@@ -330,7 +334,7 @@ else
 	cudy_meta_commit "$TGT" || rc=$?
 	[ "$rc" != 1 ] || die "metadata write failed; slot $RUN stays committed"
 	[ "$rc" = 0 ] || say "WARNING: metadata copy 2 could not be written; run cudy-trial-keep --yes on the new firmware"
-	say "slot $TGT is now the committed boot slot; the slot we ran from stays as the fallback"
+	say "slot $TGT is now the committed boot slot; the one that ran until now stays as the fallback"
 fi
 
 if [ "$REBOOT" != no ]; then
