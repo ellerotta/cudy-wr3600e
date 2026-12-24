@@ -33,9 +33,8 @@ Check the download, in the directory where it is:
 
 ## From the factory firmware
 
-I have not done this with 25.12 on my own router yet.
-<!-- check on the router --> Write down your settings first: PPPoE login, Wi-Fi
-names and passwords.
+I have not done this with 25.12 on my own router yet. Write down your settings
+first: PPPoE login, Wi-Fi names and passwords.
 
 Put the tar into the cloned directory. First a dry run:
 
@@ -100,8 +99,8 @@ so after a restart you are back on v0.1.x as you left it.
 
 ## First login
 
-The first boot takes two to three minutes, and Wi-Fi comes up last. You have 15
-minutes from boot until the trial ends by itself.
+My router is up about a minute after the restart, Wi-Fi last. Give the first boot
+three minutes. The trial ends by itself 15 minutes after the start.
 
 After an install from the factory firmware the router is at 192.168.10.1 on
 LAN1-3. After v0.1.x it has your old address, passwords and Wi-Fi names, unless
@@ -134,10 +133,10 @@ The first command prints the version in its first line. The last one says
 
 **Keep it**: press "Keep" in the banner on top of every LuCI page, or run
 `cudy-trial-keep --yes`. From now on this firmware starts every time. The old
-one stays in the other slot. <!-- check on the router -->
+one stays in the other slot.
 
-**Don't**: press "Go back" in the banner, restart, or pull the plug.
-<!-- check on the router --> The old firmware is back in about two minutes.
+**Don't**: press "Go back" in the banner, restart, or pull the plug. The old
+firmware is back in a minute or two.
 
 After v0.1.x comes back, it can still read what happened on 25.12:
 `/overlay/owrt25/boot.log` and `/overlay/owrt25/migrate.log`. To let 25.12 take
@@ -164,15 +163,15 @@ version in place of `VERSION`:
     scp -O cudy-wr3600-sysupgrade-VERSION.tar root@192.168.10.1:/tmp/
     ssh root@192.168.10.1 'sysupgrade /tmp/cudy-wr3600-sysupgrade-VERSION.tar'
 
-The new version starts as a trial, as above. <!-- check on the router -->
+The new version starts as a trial, as above.
 
 - **The factory firmware in the other slot** stops the update, because it would
   be overwritten. If you no longer need it, tick "Force upgrade" in LuCI or use
   `sysupgrade -F`.
 - During a trial you cannot update. Keep it or go back first.
 - **Without "Keep settings"** (`sysupgrade -n`) all settings are erased, also
-  those of the firmware you would go back to. <!-- check on the router --> After
-  that the router is open again, so start at [First login](#first-login).
+  those of the firmware you would go back to. After that the router is open
+  again, so start at [First login](#first-login).
 - `sysupgrade -T` with the tar only checks it and writes nothing.
 
 By hand it is the same script as on v0.1.1, but it takes the tar and makes a
@@ -193,9 +192,9 @@ After you kept it, to the factory firmware, from your computer:
     bun tools/cudy-install.ts --router 192.168.10.1 --to-stock --root-password 'your root password'
 
 It checks that the other slot holds the factory firmware, makes that one
-permanent and restarts. The factory firmware answers at 192.168.10.1 after about
-two minutes. <!-- check on the router --> If your computer has no `sshpass`, it asks
-for the password again.
+permanent and restarts. The factory firmware should answer at 192.168.10.1 after
+about two minutes. I have not done this from 25.12 either. If your computer has
+no `sshpass`, it asks for the password again.
 
 If v0.1.x or an older 25.12 is in the other slot, add `--force` to go back to
 that one.

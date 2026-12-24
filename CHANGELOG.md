@@ -11,7 +11,7 @@ the build on purpose.
 ## v25.12.7-1 (date open)
 
 The first release on OpenWrt 25.12, with Linux 6.12.123. The image is now built
-from source. I run it on a WR3600E. <!-- check on the router --> The images for the
+from source. I run it on a WR3600E. The images for the
 WR3600 and WR3600H have never run on those routers.
 
 Coming from v0.1.1, read "From v0.1.x" in INSTALL.md first. v0.1.1 cannot read
@@ -30,11 +30,11 @@ Updates
 - Every installation and update is a trial. The new version starts once, and
   the router goes back at the next restart or 15 minutes after boot unless you
   keep it. To skip the trial you now have to ask for it, with `--commit` or
-  `COMMIT=yes`. `--no-commit` is gone. <!-- check on the router -->
+  `COMMIT=yes`. `--no-commit` is gone.
 - LuCI shows a banner during a trial, with the time left and the buttons "Keep"
-  and "Go back". <!-- check on the router -->
+  and "Go back".
 - A package of the image that you upgraded by hand gives way to the one in a
-  newer image. Packages you added stay. <!-- check on the router -->
+  newer image. Packages you added stay.
 
 Settings and reset
 
@@ -44,23 +44,22 @@ Settings and reset
 - The reset button works, and so does "Perform reset" in LuCI. Both erase the
   settings of v0.1.x too. <!-- check on the router -->
 - A full settings volume no longer looks like a factory reset. The router starts
-  with your settings, and LuCI says that new ones cannot be saved. <!-- check on the router -->
+  with your settings, and LuCI says that new ones cannot be saved.
 
 Wi-Fi
 
 - New Wi-Fi software with its own page in LuCI: Network, Wi-Fi.
 - If one band does not start, the other still does, and the wired network stays
-  up. <!-- check on the router -->
+  up.
 - After two restarts in a row caused by the Wi-Fi start, Wi-Fi stays off until
-  you change its settings. <!-- check on the router -->
+  you change its settings.
 - The router checks both networks once a minute and brings back one that is
-  gone. <!-- check on the router -->
+  gone.
 
 Other changes
 
 - `apk` replaces `opkg`. LuCI also answers on HTTPS.
 - The factory firmware's own settings are no longer erased at the first boot.
-  <!-- check on the router -->
 
 Know before you install
 

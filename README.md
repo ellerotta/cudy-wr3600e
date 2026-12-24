@@ -24,7 +24,7 @@ the top of the [CHANGELOG](CHANGELOG.md).
 
 | board | model in the device tree | state |
 |---|---|---|
-| WR3600E | `Broadcom BCM96764/R82` | runs on one router, mine <!-- check on the router --> |
+| WR3600E | `Broadcom BCM96764/R82` | runs on one router, mine |
 | WR3600 | `Broadcom BCM96764/R77` | image built, has never run |
 | WR3600H | `Broadcom BCM96764/R69` | image built, has never run |
 
@@ -41,7 +41,7 @@ On my WR3600E:
 - LuCI (OpenWrt's web page), SSH, the OpenWrt firewall, `apk` for packages.
   sing-box is in the image, without a configuration.
 - Updates from the web page. A new version starts as a trial, and a banner in
-  LuCI has the buttons "Keep" and "Go back". <!-- check on the router -->
+  LuCI has the buttons "Keep" and "Go back".
 - The reset button and LuCI's reset page. <!-- check on the router -->
 - WAN and LAN stay apart while the router boots. Earlier versions joined them
   for a few seconds, and a computer could get an address from the provider. In
@@ -79,7 +79,7 @@ in range can take over the router until you change both.
 
 **I have not installed this series from the factory firmware.** My router came
 from v0.1.1. This version of the installer has only run against a fake router.
-<!-- check on the router --> Write down your factory settings first.
+Write down your factory settings first.
 
 **Slots and the way back.** The flash has two firmware slots. One of them is
 "committed": the boot loader starts that one, except once after a trial
@@ -121,11 +121,11 @@ A trial leaves the old slot committed and starts the new one once.
 
 - LuCI shows a banner on every page, with the minutes left and the buttons
   "Keep" and "Go back". `cudy-trial-keep --yes` over SSH does the same as
-  "Keep". <!-- check on the router -->
+  "Keep".
 - If you do nothing, the router goes back by itself 15 minutes after boot. So
-  a new firmware you cannot reach does not lock you out. <!-- check on the router -->
+  a new firmware you cannot reach does not lock you out.
 - To test longer without keeping it, switch the 15 minutes off for this one
-  version: <!-- check on the router -->
+  version:
 
       sed -n 's/^version=//p' /etc/cudy-release > /etc/cudy-keep
       /etc/init.d/cudy-platform start
@@ -136,7 +136,7 @@ A trial leaves the old slot committed and starts the new one once.
 
 Settings are on their own flash volume, `cudy66_data`. The installers refuse
 if there is no room for it. The factory firmware's settings are on another
-volume, which is not touched. <!-- check on the router -->
+volume, which is not touched.
 
 **Both 25.12 slots share the settings.** What you change during a trial is
 still changed after you go back.
@@ -144,12 +144,11 @@ still changed after you go back.
 **After an update** the settings and the packages you added stay. A package of
 the image that you upgraded by hand gives way to the one in the new image, so
 an old copy cannot hide a newer fix. If you go back, your copy comes back too.
-The list is in `/overlay/owrt25/shadowed.log`. <!-- check on the router -->
+The list is in `/overlay/owrt25/shadowed.log`.
 
 **If the volume is full**, the router deletes its boot logs first. If that is
 not enough, it starts with your saved settings and LuCI says that new ones
 cannot be saved. Remove packages or files and restart.
-<!-- check on the router -->
 
 **From v0.1.x** the first boot takes over the WAN with its PPPoE login, the LAN
 address, the DHCP range and static leases, the root password and SSH keys, and
@@ -171,11 +170,10 @@ device names.
 ### Reset
 
 - LuCI: System, Backup / Flash Firmware, "Perform reset".
-  <!-- check on the router -->
 - Button: hold it for at least 5 seconds while the router runs, then let go. A
   press under one second restarts the router. Anything between does nothing.
   <!-- check on the router -->
-- SSH: `firstboot -y && reboot`. <!-- check on the router -->
+- SSH: `firstboot -y && reboot`.
 
 A reset erases all settings of both 25.12 slots, and those of v0.1.x too. The
 firmware stays. Afterwards the router is as open as a fresh install, so change
@@ -206,13 +204,12 @@ Wi-Fi comes up last. `cudy-wifi-boot status` says how far it is, and the log is
 `/tmp/cudy-wifi-boot/boot.log`.
 
 - Each band starts on its own. If one fails, the other still works.
-  <!-- check on the router -->
-- A failed start leaves the wired network alone. <!-- check on the router -->
+- A failed start leaves the wired network alone.
 - If the start hangs, the router restarts. After two such restarts in a row
   Wi-Fi stays off until you change the Wi-Fi settings or run
-  `/etc/init.d/cudy-wifi-boot start`. <!-- check on the router -->
+  `/etc/init.d/cudy-wifi-boot start`.
 - Once a minute the router checks both networks and brings back one that is
-  gone. <!-- check on the router -->
+  gone.
 
 ## Speed
 
@@ -229,8 +226,18 @@ I measured these on 20 December 2026 with earlier 25.12.6 builds, not with
 
 OpenWrt's flow offloading is off, and I have not measured with it on. I have
 not measured routing above the speed of my line, so I cannot promise a gigabit.
-The Wi-Fi driver's unused multi-link part has been switched off since. That may
-change the Wi-Fi numbers. <!-- check on the router -->
+
+With 25.12.7 I measured on 24 December 2026. The Wi-Fi numbers are for one stream
+between the router itself and a computer next to it, at 5 GHz and 80 MHz. The
+router has to make and take that data itself, so do not compare them with the
+table:
+
+| test | result |
+|---|---|
+| internet download, on the router, PPPoE, 3 streams | 217 Mbit/s |
+| internet back after I cut the PPPoE line in a full download, 8 times | 9 to 10 s |
+| 5 GHz, router to computer | 147-151 Mbit/s |
+| 5 GHz, computer to router | 286-332 Mbit/s |
 
 The Ethernet driver is my `cudy-eth`. On OpenWrt 24.10 the 24.10 port's driver
 looked for packets only every 10 ms and copied each one. There mine took ping
