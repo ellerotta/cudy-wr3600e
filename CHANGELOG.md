@@ -40,7 +40,7 @@ Settings and reset
 
 - The first boot takes over the main settings of v0.1.x: internet, LAN address,
   DHCP and static leases, Wi-Fi, root password, SSH keys. The old ones stay for
-  going back. The README lists what is not taken over.
+  going back. docs/using.md lists what is not taken over.
 - The reset button works, and so does "Perform reset" in LuCI. Both erase the
   settings of v0.1.x too.
 - A full settings volume no longer looks like a factory reset. The router starts

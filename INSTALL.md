@@ -1,8 +1,8 @@
 # Installing on a WR3600E
 
 How to put OpenWrt 25.12.7-1 on a Cudy WR3600E, keep it, update it and go back.
-Read [what does not work](README.md#what-does-not-work) and the
-[warnings](README.md#warnings) first.
+Read [what does not work](docs/status.md#what-does-not-work) and
+[before you install](README.md#before-you-install) first.
 
 Every way in is a trial. The new firmware starts once. You keep it, or you
 restart and have the old one back.
@@ -94,7 +94,7 @@ firmware permanent without it. Only from 25.12.7-1 on is the trial the default.
   as above.
 
 Your main settings come along, but not all of them:
-[README, Settings](README.md#settings). The v0.1.x settings stay as they are,
+[From v0.1.x](docs/using.md#from-v01x). The v0.1.x settings stay as they are,
 so after a restart you are back on v0.1.x as you left it.
 
 ## First login
@@ -103,8 +103,8 @@ My router is up about a minute after the restart, Wi-Fi last. Give the first boo
 three minutes. The trial ends by itself 15 minutes after the start.
 
 After an install from the factory firmware the router is at 192.168.10.1 on
-LAN1-3. After v0.1.x it has your old address, passwords and Wi-Fi names, unless
-the README says otherwise.
+LAN1-3. After v0.1.x it has your old address, passwords and Wi-Fi names, with the
+exceptions in [From v0.1.x](docs/using.md#from-v01x).
 
 1. Open https://192.168.10.1. The browser warns about the certificate, because
    the router made it itself. Log in as `root`. The password is empty on a
@@ -151,8 +151,8 @@ These need a restart, and a restart ends a trial. So do them now:
   country set to Russia and 5 GHz on channel 36 at only 20 MHz. Choose your
   country, set 5 GHz to 80 MHz, press "Save" and restart the router.
 - **Transmit power** and **IPv6**, if you want them:
-  [README, Transmit power](README.md#transmit-power) and
-  [IPv6 on the LAN](README.md#ipv6-on-the-lan).
+  [Transmit power](docs/using.md#transmit-power) and
+  [IPv6 on the LAN](docs/using.md#ipv6-on-the-lan).
 
 ## Updating from 25.12
 
@@ -211,8 +211,7 @@ What survives:
 | `sysupgrade -n` | no | no | no, and it needs force |
 | reset | no | no | yes |
 
-How to reset, also when you forgot the password:
-[README, Reset](README.md#reset).
+How to reset, also when you forgot the password: [Reset](docs/using.md#reset).
 
 ## If it does not start any more
 
