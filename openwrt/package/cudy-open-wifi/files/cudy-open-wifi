@@ -14,6 +14,7 @@
 # $mark, shared with cudy-wifi-boot, counts them
 #
 # cudy_wifi_boot.main.open_radios: "5g 2g" without the option, or one of them
+# cudy_wifi_boot.main.open_options: more parameters of b43-next, as "ax_txbf=1 be_watch=0"
 # shellcheck disable=SC2154
 set -u
 . /usr/libexec/cudy-wifi-mark
@@ -133,7 +134,7 @@ claim() {
 }
 
 run() {
-	local identity band mac_5g mac_2g mask=0
+	local identity band mac_5g mac_2g more mask=0
 	exec >> "$state/boot.log" 2>&1
 	# also places cudy/board.nvm: the driver's tx power tables are made from it
 	identity=$(cudy-wifi-stage identity | tail -n 1)
@@ -154,8 +155,16 @@ run() {
 	load cmac || fail cmac
 	load mac80211 || fail mac80211
 	load cudy-wlan-setup "units=$mask" || fail cudy-wlan-setup
-	# guest networks and 160 mhz for whoever sets them up; off in the driver by default
-	load b43-next ax_tx=1 "buses=$mask" be_aps=4 be_160=1 "ax_mac=$mac_5g,$mac_2g" || fail b43-next
+	more=$(uci -q get cudy_wifi_boot.main.open_options)
+	case "$more" in
+	*[!a-z0-9_=,\ ]*)
+		say 'open_options has more than parameters, not used'
+		more=
+		;;
+	esac
+	# guest networks, 160 mhz and 802.11be for whoever sets them up; off in the driver by default
+	# shellcheck disable=SC2086
+	load b43-next ax_tx=1 "buses=$mask" be_aps=4 be_160=1 be_eht=1 "ax_mac=$mac_5g,$mac_2g" $more || fail b43-next
 	for band in $bands; do
 		set_path "$band" || fail "no $band radio"
 	done

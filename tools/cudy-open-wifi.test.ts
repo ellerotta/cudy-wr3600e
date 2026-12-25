@@ -150,7 +150,7 @@ describe("who has the radios", () => {
 		const r = new Router();
 		r.boot();
 		expect(r.s.calls().find((c) => c.startsWith("insmod b43-next")))
-			.toBe("insmod b43-next ax_tx=1 buses=3 be_aps=4 be_160=1 ax_mac=02:00:00:00:00:12,02:00:00:00:00:13");
+			.toBe("insmod b43-next ax_tx=1 buses=3 be_aps=4 be_160=1 be_eht=1 ax_mac=02:00:00:00:00:12,02:00:00:00:00:13");
 		expect(r.get("wireless.open5g.path")).toBe("platform/ubus/90000000.vpcie/bcmn0:3");
 		expect(r.get("wireless.open2g.path")).toBe("platform/ubus/98000000.vpcie/bcmn1:3");
 		expect(r.driver()).toBe("open");
@@ -158,6 +158,16 @@ describe("who has the radios", () => {
 		for (const how of ["boot", "start"]) expect(r.vendor(how).out).toContain("open driver");
 		expect(r.vendor("status").out).toContain("Open driver: started");
 		expect(r.s.text("tmp/cudy-wifi-boot/phase")).toBeNull();
+	});
+	test("more parameters of the driver from the settings, but nothing else", () => {
+		const load = (open_options: string) => {
+			const r = new Router({ open_options });
+			r.boot();
+			expect(r.driver()).toBe("open");
+			return r.s.calls().find((c) => c.startsWith("insmod b43-next"))!.split("00:13")[1];
+		};
+		expect(load("ax_txbf=1 be_watch=0")).toBe(" ax_txbf=1 be_watch=0");
+		for (const bad of ["ax_txbf=1; reboot", "$(reboot)", "a=* b=/"]) expect(load(bad)).toBe("");
 	});
 	test("one radio alone", () => {
 		const r = new Router({ open_radios: "2g" });

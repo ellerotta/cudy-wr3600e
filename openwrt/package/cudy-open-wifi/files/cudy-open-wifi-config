@@ -60,7 +60,7 @@ function add(band) {
 	cfg.set('wireless', radio, 'channel', `${channel(band)}`);
 	cfg.set('wireless', radio, 'htmode', htmode(band));
 	cfg.set('wireless', radio, 'country', boot.country ?? 'RU');
-	cfg.set('wireless', radio, 'txpower', boot[`tx_power_${band}`] ?? '10');
+	cfg.set('wireless', radio, 'txpower', boot[`tx_power_${band}`] ?? '20');
 
 	cfg.set('wireless', ap, 'wifi-iface');
 	cfg.set('wireless', ap, 'device', radio);
