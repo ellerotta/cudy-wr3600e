@@ -121,6 +121,21 @@ describe("update-from-release.sh and the committed slot", () => {
 			expect(r.armed()).toBe(true);
 		}
 	});
+	test("the PPPoE session is ended before the restart, which waits for that but not for ever", () => {
+		for (const [ppp, polls] of [["", 1], ["wan", 3], ["wan", 100]] as const) {
+			const r = router(true);
+			const fake = (name: string, body: string) => r.put(`bin/${name}`, `#!/bin/sh\n${body}\n`, 0o755);
+			fake("ubus", 'echo "$*"');
+			fake("jsonfilter", `read -r q; [ "$q" = "call network.interface dump" ] && echo "${ppp}"`);
+			fake("ifdown", `echo "ifdown $1" >> ${r.f}/calls; exit 1`);
+			fake("pidof", `echo . >> ${r.f}/polls; [ $(wc -l < ${r.f}/polls) -lt ${polls} ]`);
+			fake("sleep", "exit 0");
+			fake("reboot", `echo "reboot $1 after $(wc -l < ${r.f}/polls | tr -d " ")" >> ${r.f}/calls`);
+			expect(r.run({ REBOOT: "yes" }).code).toBe(0);
+			const after = r.calls().slice(r.calls().lastIndexOf("mount ubiblock0_6") + 1);
+			expect(after).toEqual([...(ppp ? ["ifdown wan"] : []), `reboot -f after ${Math.min(polls, 9)}`]);
+		}
+	});
 	test("two bad copies: nothing is written", () => {
 		const r = router(true);
 		r.put("dev/ubi0_1", "torn");
