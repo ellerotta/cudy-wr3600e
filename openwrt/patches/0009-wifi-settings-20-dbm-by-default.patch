@@ -1,0 +1,26 @@
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-settings/files/cudy_wifi_settings.js b/kernel/independent/openwrt/package/cudy-wifi-settings/files/cudy_wifi_settings.js
+index e62c1d1..01bdd67 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-settings/files/cudy_wifi_settings.js
++++ b/kernel/independent/openwrt/package/cudy-wifi-settings/files/cudy_wifi_settings.js
+@@ -366,7 +366,7 @@ return view.extend({
+ 			var hidden = self.fields['hidden_' + band] = E('input', { type: 'checkbox', checked: status['hidden_' + band] === 1 ? '' : null, 'aria-label': _('Hide SSID') });
+ 			var isolate = self.fields['isolate_' + band] = E('input', { type: 'checkbox', checked: status['isolate_' + band] === 1 ? '' : null, 'aria-label': _('Isolate clients') });
+ 			var max = self.fields['max_clients_' + band] = E('input', { type: 'number', min: 0, max: 256, step: 1, required: '', value: status['max_clients_' + band] || 0, 'aria-label': _('Maximum clients') });
+-			var power = self.fields['tx_power_' + band] = E('input', { type: 'number', min: 1, max: 20, step: 1, required: '', value: status['tx_power_' + band] || 10, 'aria-label': _('Transmit power') });
++			var power = self.fields['tx_power_' + band] = E('input', { type: 'number', min: 1, max: 20, step: 1, required: '', value: status['tx_power_' + band] || 20, 'aria-label': _('Transmit power') });
+ 			var width = self.fields['width_' + band] = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Channel width'),
+ 				'change': function() { self.refreshChannels(false); } },
+ 				(band === '5g' ? [ 20, 40, 80, 160 ] : [ 20, 40 ]).map(function(mhz) {
+diff --git a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+index 470eeb5..9e15d5f 100644
+--- a/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
++++ b/kernel/independent/openwrt/package/cudy-wifi-settings/src/settings.c
+@@ -44,7 +44,7 @@ static const struct {
+ 	[HIDDEN] = { "hidden", "ignore_broadcast_ssid=", 0, 0, 1 },
+ 	[ISOLATE] = { "isolate", "ap_isolate=", 0, 0, 1 },
+ 	[MAX_CLIENTS] = { "max_clients", "max_num_sta=", 0, 0, 256 },
+-	[TX_POWER] = { "tx_power", NULL, 10, 1, 20 },
++	[TX_POWER] = { "tx_power", NULL, 20, 1, 20 },
+ };
+ 
+ #define BAND_OPTION_COUNT (sizeof(band_options) / sizeof(band_options[0]))
