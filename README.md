@@ -42,7 +42,7 @@ On my WR3600E:
   sing-box is in the image, without a configuration.
 - Updates from the web page. A new version starts as a trial, and a banner in
   LuCI has the buttons "Keep" and "Go back".
-- The reset button and LuCI's reset page. <!-- check on the router -->
+- The reset button and LuCI's reset page.
 - WAN and LAN stay apart while the router boots. Earlier versions joined them
   for a few seconds, and a computer could get an address from the provider. In
   three test boots mine no longer did. The price: the LAN ports have no link
@@ -172,7 +172,6 @@ device names.
 - LuCI: System, Backup / Flash Firmware, "Perform reset".
 - Button: hold it for at least 5 seconds while the router runs, then let go. A
   press under one second restarts the router. Anything between does nothing.
-  <!-- check on the router -->
 - SSH: `firstboot -y && reboot`.
 
 A reset erases all settings of both 25.12 slots, and those of v0.1.x too. The
@@ -181,10 +180,9 @@ both passwords again.
 
 ### Transmit power
 
-Both bands send at 10 dBm by default. That is low, so the range may be shorter
-than with the factory firmware. To raise it: LuCI, Network, Wi-Fi, "Edit" on a
-band, Advanced Settings, "Transmit power", up to 20 dBm, then "Save & Apply".
-Check what your country allows first.
+Both bands send at 20 dBm, which is 100 mW, from each of the two antennas. If
+your country allows less, or you want a smaller range: LuCI, Network, Wi-Fi,
+"Edit" on a band, Advanced Settings, "Transmit power", then "Save & Apply".
 
 ### IPv6 on the LAN
 

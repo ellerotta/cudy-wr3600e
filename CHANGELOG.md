@@ -42,7 +42,7 @@ Settings and reset
   DHCP and static leases, Wi-Fi, root password, SSH keys. The old ones stay for
   going back. The README lists what is not taken over.
 - The reset button works, and so does "Perform reset" in LuCI. Both erase the
-  settings of v0.1.x too. <!-- check on the router -->
+  settings of v0.1.x too.
 - A full settings volume no longer looks like a factory reset. The router starts
   with your settings, and LuCI says that new ones cannot be saved.
 
@@ -55,6 +55,7 @@ Wi-Fi
   you change its settings.
 - The router checks both networks once a minute and brings back one that is
   gone.
+- Both bands send at 20 dBm (100 mW) unless you set a lower power.
 
 Other changes
 
@@ -68,7 +69,6 @@ Know before you install
 - Provider VLANs and IPTV do not work on the WR3600E.
 - IPv6 is off on the LAN after the first boot.
 - Kernel modules cannot be installed from OpenWrt's package feed.
-- Both Wi-Fi bands send at 10 dBm until you raise it.
 
 ## v0.1.1
 
