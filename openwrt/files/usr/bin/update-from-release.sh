@@ -338,6 +338,16 @@ else
 fi
 
 if [ "$REBOOT" != no ]; then
+	# "reboot -f" ends nothing: a PPPoE provider that is not told keeps the
+	# old session, and may turn the next login down until it runs out.
+	for i in $(ubus call network.interface dump | jsonfilter -e '@.interface[@.proto="pppoe"].interface'); do
+		ifdown "$i" || true
+	done
+	i=0
+	while pidof pppd >/dev/null && [ "$i" -lt 8 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
 	say "rebooting"
 	echo 10 > /proc/bcm96764_wdt_kick_secs 2>/dev/null || true
 	reboot -f
