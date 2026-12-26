@@ -4,6 +4,9 @@ How to put OpenWrt 25.12.7-1 on a Cudy WR3600E, keep it, update it and go back.
 Read [what does not work](docs/status.md#what-does-not-work) and
 [before you install](README.md#before-you-install) first.
 
+**25.12.7-1 is not released yet**, so its files are not on the Releases page. For
+v0.1.1 use [the guide of that version](https://github.com/ellerotta/cudy-wr3600e/blob/v0.1.1/INSTALL.md).
+
 Every way in is a trial. The new firmware starts once. You keep it, or you
 restart and have the old one back.
 

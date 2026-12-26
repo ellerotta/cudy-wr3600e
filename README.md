@@ -4,6 +4,10 @@ OpenWrt 25.12.7 with Linux 6.12 for the Cudy WR3600E, in place of the factory
 firmware. The factory firmware stays in the router's second slot, so you can
 try this one and go back.
 
+**25.12.7-1 is not released yet.** This page already describes it. The newest
+release is [v0.1.1](https://github.com/ellerotta/cudy-wr3600e/tree/v0.1.1#readme),
+on OpenWrt 24.10, with a README of its own.
+
 ## Why
 
 OpenWrt does not support the chip in this router, the Broadcom BCM6764. Two
