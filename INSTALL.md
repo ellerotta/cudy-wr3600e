@@ -97,6 +97,23 @@ Your main settings come along, but not all of them:
 [From v0.1.x](docs/using.md#from-v01x). The v0.1.x settings stay as they are,
 so after a restart you are back on v0.1.x as you left it.
 
+## From the 24.10 port on a WR3600 or WR3600H
+
+**Do not use `update-from-release.sh` of
+[that port](https://github.com/nomorecoolnicknames/cudy-wr3600-openwrt) for
+this.** It has no trial: it ignores `COMMIT=no` and makes the new firmware
+permanent at once. These images have never run on your board, and if one does
+not start, you need a serial cable.
+
+Write down your settings, then go back to the factory firmware, on the router:
+
+    cudy-update to-stock
+
+If it answers `not the factory firmware`, an update has overwritten that one.
+Stay on the port then, and do not add the `--force` that it suggests. Otherwise
+install as in [From the factory firmware](#from-the-factory-firmware). That is a
+trial, so pulling the plug brings the factory firmware back.
+
 ## First login
 
 My router is up about a minute after the restart, Wi-Fi last. Give the first boot
