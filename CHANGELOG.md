@@ -8,7 +8,7 @@ Each release gets a `## vVERSION` section. The release workflow copies it into
 the GitHub release and into `manifest.json`. A tag without a section here fails
 the build on purpose.
 
-## v25.12.7-1 (date open)
+## v25.12.7-1
 
 The first release on OpenWrt 25.12, with Linux 6.12.123. The image is now built
 from source. I run it on a WR3600E. The images for the
@@ -33,6 +33,7 @@ Updates
   `COMMIT=yes`. `--no-commit` is gone.
 - LuCI shows a banner during a trial, with the time left and the buttons "Keep"
   and "Go back".
+- The update script logs out of PPPoE before it restarts the router.
 - A package of the image that you upgraded by hand gives way to the one in a
   newer image. Packages you added stay.
 
