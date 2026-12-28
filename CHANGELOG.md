@@ -10,11 +10,12 @@ the build on purpose.
 
 ## Unreleased
 
-- Wi-Fi to a wired computer is much faster. The router has two switches, and the
-  one with the LAN and WAN ports now tells the other to wait instead of dropping
-  what it cannot take. From a MacBook on Wi-Fi to a PC on a gigabit port I had 44
-  Mbit/s before and 290 to 410 now, while the same MacBook uploads to the
-  internet at 145 Mbit/s instead of 8.
+- Wi-Fi to a wired computer is faster. The router has two switches, and the one
+  with the LAN and WAN ports now tells the other to wait instead of dropping what
+  it cannot take. One TCP stream from a MacBook on 5 GHz to a PC on a gigabit port
+  had 195 Mbit/s before and 319 now, the averages of eight runs each.
+- The driver of the wired ports always uses its transmit interrupt. In many boots
+  it did not find it and looked every 10 ms instead.
 - When a CPU hangs, the router restarts by itself after about a minute. Before,
   it could stay dead until someone pulled the plug.
 
