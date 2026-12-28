@@ -6,6 +6,7 @@
 #   claim   take the radios for this boot; 1 = they are the vendor driver's
 #   run     load the driver, wait for the access points, keep an eye on them
 #   status
+#   report  what there is to know about them in one text, for whoever helps
 #
 # back to the vendor's driver, by setting the switch to "stock":
 # - a start that failed, or that was reset before the access points were up for
@@ -106,11 +107,14 @@ claim() {
 		fi
 		say 'the router was reset soon after the last start, trying once more'
 	fi
-	# the i/q calibration in the driver is a WR3600E's
-	if ! grep -qx 'cudy,wr3600e-v1' /tmp/sysinfo/board_name; then
-		to_stock 'not a WR3600E'
+	# the driver measures what differs from router to router. nobody has tried it on a WR3600H
+	case "$(cat /tmp/sysinfo/board_name)" in
+	cudy,wr3600e-v1 | cudy,wr3600-v1) ;;
+	*)
+		to_stock 'not a WR3600E or WR3600'
 		return 1
-	fi
+		;;
+	esac
 	case "$bands" in
 	'5g 2g'|5g|2g) ;;
 	*)
@@ -253,9 +257,41 @@ watch() {
 	sync
 }
 
+# no names or keys of networks, and of each address the maker's half
+report() {
+	local radio file dev
+	{
+		head -n 1 /etc/cudy-release
+		cat /tmp/sysinfo/board_name /proc/uptime
+		cudy-open-wifi status
+		uci -q show cudy_wifi_boot
+		cat "$logs/open-wifi.log"
+		for radio in /sys/kernel/debug/b67-*; do
+			for file in ap stas tx rx watch phywatch; do
+				echo "== ${radio##*/} $file"
+				cat "$radio/$file"
+			done
+		done
+		echo '== iw'
+		iw dev
+		for dev in $(iw dev | awk '$1 == "Interface" { print $2 }'); do
+			iw dev "$dev" station dump
+			iw dev "$dev" survey dump
+		done
+		echo '== dmesg'
+		dmesg
+		echo '== logread'
+		logread
+		echo '== the last failure'
+		zcat "$logs/open-wifi-fail.log.gz"
+	} 2>&1 | sed -E -e 's/(([0-9a-fA-F]{2}:){3})([0-9a-fA-F]{2}:){2}[0-9a-fA-F]{2}/\1xx:xx:xx/g' \
+		-e 's/(ssid[ =:]+).*/\1.../I'
+}
+
 case "${1:-status}" in
 claim) claim ;;
 run) run ;;
+report) report ;;
 status)
 	if [ -e "$state/failed" ]; then
 		echo "Open driver: failed, see $logs/open-wifi-fail.log.gz"
@@ -269,7 +305,7 @@ status)
 	fi
 	;;
 *)
-	echo 'Usage: cudy-open-wifi claim|run|status' >&2
+	echo 'Usage: cudy-open-wifi claim|run|status|report' >&2
 	exit 2
 	;;
 esac

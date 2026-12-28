@@ -72,7 +72,8 @@ for t in $(ls $F/at 2>/dev/null | sort -n); do
 done
 echo "$end.00 0" > $F/proc/uptime`);
 	fake("dmesg", "echo kernel");
-	fake("logread", "echo system");
+	fake("logread", `echo 'hostapd: Using interface wl0 with hwaddr 02:00:00:00:00:12 and ssid "Another one"'`);
+	fake("iw", `printf 'phy#0\\n\\tInterface wl0\\n\\t\\taddr 02:00:00:00:00:12\\n\\t\\tssid My network\\n\\t\\tchannel 36 (5180 MHz)\\n'`);
 	fake("reboot", 'echo reboot >> $F/calls');
 	fake("cudy-open-wifi", `exec ${ASH.join(" ")} $F/usr/sbin/cudy-open-wifi "$@"`);
 }
@@ -163,6 +164,17 @@ describe("who has the radios", () => {
 		expect(r.vendor("status").out).toContain("Open driver: started");
 		expect(r.s.text("tmp/cudy-wifi-boot/phase")).toBeNull();
 	});
+	test("on the WR3600 too, but not on the WR3600H, where nobody has tried it", () => {
+		for (const [board, driver] of [["cudy,wr3600-v1", "open"], ["cudy,wr3600h-v1", "stock"]]) {
+			const r = new Router();
+			r.reset();
+			r.s.put("tmp/sysinfo/board_name", `${board}\n`);
+			r.sh(`. ${r.s.at("etc/init.d/cudy-open-wifi")}; boot; wait`);
+			expect(r.driver()).toBe(driver);
+			expect(r.loaded()).toBe(driver === "open");
+			expect(r.rebooted()).toBe(false);
+		}
+	});
 	test("more parameters of the driver from the settings, but nothing else", () => {
 		const load = (open_options: string) => {
 			const r = new Router({ open_options });
@@ -200,13 +212,12 @@ describe("who has the radios", () => {
 		expect(r.driver()).toBe("open");
 	});
 	test("a claim that cannot be met leaves this boot to the vendor driver", () => {
-		const board = new Router(), taken = new Router(), radios = new Router({ open_radios: "6g" });
-		board.s.fake("grep", 'case "$*" in *wr3600e*) exit 1 ;; esac; exec /usr/bin/grep "$@"');
+		const taken = new Router(), radios = new Router({ open_radios: "6g" });
 		taken.reset();
 		taken.s.dir(`sys/devices/platform/ubus/${NODES.wl1}/driver`);
 		taken.sh(`. ${taken.s.at("etc/init.d/cudy-open-wifi")}; boot; wait`);
-		for (const r of [board, radios]) r.boot();
-		for (const r of [board, taken, radios]) {
+		radios.boot();
+		for (const r of [taken, radios]) {
 			expect(r.driver()).toBe("stock");
 			expect(r.loaded()).toBe(false);
 			expect(r.rebooted()).toBe(false);
@@ -312,6 +323,17 @@ describe("back to the vendor driver", () => {
 			expect(r.rebooted()).toBe(false);
 		});
 	}
+});
+
+test("a report has the driver's state, but no names of networks and no whole addresses", () => {
+	const r = new Router();
+	r.boot();
+	r.s.put("sys/kernel/debug/b67-phy0/phywatch", "temperature 61000\n");
+	r.s.put("sys/kernel/debug/b67-phy0/stas", "slot 0: 1a:2b:3c:4d:5e:6f, AID 1\n");
+	const { out } = r.sh(`${ASH.join(" ")} ${r.s.at("usr/sbin/cudy-open-wifi")} report`);
+	for (const s of ["cudy,wr3600e-v1", "started", "temperature 61000", "slot 0: 1a:2b:3c:xx:xx:xx, AID 1", "== iw", "channel 36"])
+		expect(out).toContain(s);
+	for (const s of ["4d:5e:6f", "My network", "Another one"]) expect(out).not.toContain(s);
 });
 
 describe("receive steering", () => {
