@@ -19,7 +19,8 @@ Ethernet DMA driver, trial boots, the installers and the build.
 | `enet6764`, `serdes6764`, `extsw6764`, from the 24.10 port | start the Ethernet hardware and the switch behind it | the same |
 | `cudy-eth` | moves the packets between memory and Ethernet | the driver before it looked for packets only every 10 ms and copied each one |
 | `cudy-e-wan` | keeps the WAN jack apart from the LAN jacks | on the WR3600E all four jacks are on one switch |
-| Broadcom's `wl.ko`, and the shim from the 25.12 port | Wi-Fi | the image has no open driver for these radios |
+| Broadcom's `wl.ko`, and the shim from the 25.12 port | Wi-Fi | it is what the releases have |
+| my `b67`, and mac80211 of the same kernel | Wi-Fi, [if you switch to it](open-wifi.md) | it is open, and does more |
 | `cudy-wifi-boot` | starts Wi-Fi last and looks after it | a Wi-Fi start that hangs must not cost you the router |
 | `cudy-bootstate`, `cudy-trial-keep`, the banner in LuCI | trials | an update that goes wrong undoes itself |
 | `update-from-release.sh`, `/lib/upgrade/platform.sh` | updates, over SSH and in LuCI | the new version goes into the slot that is not running |
@@ -95,9 +96,10 @@ The start scripts are in `openwrt/package/cudy-wifi-boot` and
 calibration from the 24.10 port. A WR3600 with a valid `cudy_device` volume uses
 its own.
 
-An open driver for both radios is in the works in my
-[b43-next branch](https://github.com/ellerotta/b43-next/tree/bcm6764). It is not
-in this image.
+The open driver is `openwrt/package/cudy-open-wifi`, which builds `b67` from my
+[b43-next](https://github.com/ellerotta/b43-next/tree/bcm6764-openwrt). Its
+firmware is cut from the same `wl.ko` during the build. See
+[open-wifi.md](open-wifi.md).
 
 ## Linux 6.12.123
 

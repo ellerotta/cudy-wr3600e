@@ -1,5 +1,9 @@
 # OpenWrt on the Cudy WR3600E
 
+This is the `open-wifi` branch. It has an open Wi-Fi driver next to Broadcom's,
+for you to try: [docs/open-wifi.md](docs/open-wifi.md). Everything else is as in
+the releases.
+
 OpenWrt 25.12.7 with Linux 6.12 for the Cudy WR3600E, in place of the factory
 firmware. The factory firmware stays in the router's second slot, so you can
 try this one and go back.
@@ -53,6 +57,7 @@ Then go on with [INSTALL.md](INSTALL.md).
 | install it, update it, go back | [INSTALL.md](INSTALL.md) |
 | know what works, what does not, and how fast it is | [docs/status.md](docs/status.md) |
 | use it: trials, settings, reset, Wi-Fi, IPv6 | [docs/using.md](docs/using.md) |
+| try the open Wi-Fi driver | [docs/open-wifi.md](docs/open-wifi.md) |
 | know what it is made of, and why | [docs/how-it-works.md](docs/how-it-works.md) |
 | build it, change it, check a release | [docs/building.md](docs/building.md) |
 | see what changed | [CHANGELOG.md](CHANGELOG.md) |
