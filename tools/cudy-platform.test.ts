@@ -29,6 +29,16 @@ describe("cudy-platform", () => {
 			expect(existsSync(p.s.at("overlay/owrt25"))).toBe(false);
 		}
 	});
+	test("a cpu that hangs for a minute ends in a restart", () => {
+		const p = platform({
+			"proc/sys/kernel/panic_on_rcu_stall": "0\n",
+			"sys/module/rcupdate/parameters/rcu_cpu_stall_timeout": "21\n",
+		});
+		expect(p.call("start")).toEqual({ code: 0, out: "" });
+		expect(p.s.text("proc/sys/kernel/panic_on_rcu_stall")).toBe("1\n");
+		expect(p.s.text("sys/module/rcupdate/parameters/rcu_cpu_stall_timeout")).toBe("60\n");
+		expect(p.deadline()).toBe("0");
+	});
 	test("/etc/cudy-keep counts for the version it names only", () => {
 		for (const [keep, want] of [["1.2.0\n", "0"], ["1.1.0\n", "900"], ["", "900"]]) {
 			const p = platform({ "tmp/cudy-trial": "2\n", "etc/cudy-keep": keep });

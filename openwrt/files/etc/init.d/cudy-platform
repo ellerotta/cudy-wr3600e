@@ -28,10 +28,19 @@ boot_log() {
 	done
 }
 
+# a cpu that never comes back from where it is takes the network away, but another one may feed the
+# hardware watchdog on and on. rcu sees it after a minute: a panic then, which restarts the router
+hung_cpu() {
+	[ -e /proc/sys/kernel/panic_on_rcu_stall ] || return 0
+	echo 60 > /sys/module/rcupdate/parameters/rcu_cpu_stall_timeout
+	echo 1 > /proc/sys/kernel/panic_on_rcu_stall
+}
+
 # the watchdog deadline: 900 s after boot on a trial, none otherwise.
 # /etc/cudy-keep switches it off for the one version it names
 start() {
 	local version deadline=0
+	hung_cpu
 	[ -e /proc/bcm96764_wdt_kick_secs ] || return 0
 	version=$(sed -n 's/^version=//p' /etc/cudy-release)
 	if [ -f /tmp/cudy-trial ] && [ "$(cat /etc/cudy-keep 2>/dev/null)" != "$version" ]; then
