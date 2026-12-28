@@ -91,11 +91,16 @@ static int rx_line = -1;
 module_param(rx_line, int, 0444);
 MODULE_PARM_DESC(rx_line, "sysport-irq-N line for the RX bit (-1 = derive from rx_intrl2, then try the others)");
 
-static int tx_intrl2 = -1;
+/*
+ * As in mainline's bcmsysport, the TX rings have the second INTRL2, a bit each.
+ * The search never found another one, but in many boots it finds none, and then
+ * a full ring waits for the timer.
+ */
+static int tx_intrl2 = 1;
 module_param(tx_intrl2, int, 0444);
 MODULE_PARM_DESC(tx_intrl2, "INTRL2 instance 0..5 carrying TDMA ring 0 done (-1 = discover)");
 
-static int tx_bit = -1;
+static int tx_bit;
 module_param(tx_bit, int, 0444);
 MODULE_PARM_DESC(tx_bit, "bit 0..31 of tx_intrl2 (-1 = discover)");
 
