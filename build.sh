@@ -24,7 +24,7 @@
 # --runroot under this directory instead of the user default), HZ (kernel
 # timer frequency: 100, 250, 300 or 1000, default 1000 as tested),
 # OPEN_WIFI (1 adds the open wi-fi driver, off until cudy_wifi_boot.main.driver
-# is "open"; not for a release: its calibration is that of one router),
+# is "open"; not for a release yet: the driver has run on one router alone),
 # B43_URL (its git repository, an url or a local directory),
 # APK_SIGNING_KEY_FILE (prime256v1 private key in PEM for OpenWrt's package
 # signing; without it OpenWrt makes a new one per work tree, and its public
@@ -47,7 +47,7 @@ TP_URL=https://github.com/gfreenan755/cudy-wr3600-openwrt25
 TP_COMMIT=42abc5a85fceca3b9204e85600303cc2a1399a9d
 PORT_URL=https://github.com/nomorecoolnicknames/cudy-wr3600-openwrt
 PORT_COMMIT=2f7fd6034e1b3a12c17e00777c0793fa957fd953
-B43_COMMIT=2a5f983c8eb755197bd683ff012fe08eaca712fc
+B43_COMMIT=51b4f0e38a1a9bf22d9fcfe1cc04a7e8b2c0cb28
 REL_URL=$PORT_URL/releases/download/v2026-11-24-pre
 WIFI_REL_URL=$PORT_URL/releases/download/v2026-09-17
 MERLIN_COMMIT=20f8e49dde8953d0de96bc0301fe5cded77f6624
