@@ -126,7 +126,25 @@
  /* ------------------------------------------------------ pseudo-PHY I/O -- */
  
  /* bcm_ethsw_ext.c:167..211, sw_rreg() - 20 x 10us poll for op done */
-@@ -652,6 +682,14 @@ static int probe_set(const char *val, const struct kernel_param *kp)
+@@ -592,11 +622,15 @@ static int sw_setup(void)
+ 	if (ret)
+ 		return ret;
+ 
+-	/* port 5: no override; IMP port: 2.5G, full duplex, link up */
++	/*
++	 * port 5: no override; IMP port: 2.5G, full duplex, link up, pause both
++	 * ways, as cudy-eth has at the other end: without it a burst at 2.5G
++	 * for a port of 1G loses frames in the switch
++	 */
+ 	ret = sw_wreg(PAGE_CONTROL, REG_PORT5_STATE_OVERRIDE, 0x004a, 1);
+ 	if (ret)
+ 		return ret;
+-	ret = sw_wreg(PAGE_CONTROL, REG_MII1_PORT_STATE_OVERRIDE, 0x008b, 1);
++	ret = sw_wreg(PAGE_CONTROL, REG_MII1_PORT_STATE_OVERRIDE, 0x00bb, 1);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -652,6 +686,14 @@ static int probe_set(const char *val, const struct kernel_param *kp)
  }
  module_param_call(probe, probe_set, param_get_int, &probe_dummy, 0644);
  
@@ -141,7 +159,7 @@
  static int sw_open(void)
  {
  	u32 val;
-@@ -661,7 +699,7 @@ static int sw_open(void)
+@@ -661,7 +703,7 @@ static int sw_open(void)
  
  	for (i = 0; i < BP_MAX_SWITCH_PORTS; i++) {
  		ret = sw_wreg(PAGE_PORT_BASED_VLAN, REG_VLAN_CTRL_P0 + i * 2,
@@ -150,7 +168,7 @@
  		if (ret)
  			return ret;
  
-@@ -762,83 +800,155 @@ static int extsw_gphy_up(int addr)
+@@ -762,83 +804,155 @@ static int extsw_gphy_up(int addr)
  		return v;
  	v &= ~BMCR_PDOWN;
  	v |= BMCR_ANENABLE | BMCR_ANRESTART;
@@ -351,7 +369,7 @@
  }
  
  /* ------------------------------------------------------------- public -- */
-@@ -854,6 +964,8 @@ int extsw6764_init(void)
+@@ -854,6 +968,8 @@ int extsw6764_init(void)
  
  	mutex_lock(&extsw_lock);
  
@@ -360,7 +378,7 @@
  	/* bcm_ethsw_ext.c:564..571: assert 100ms, release, settle 100ms */
  	pr_info(DRV ": Lift external switch (sw1) out of Reset\n");
  	extsw_reset_set(true);
-@@ -867,10 +979,16 @@ int extsw6764_init(void)
+@@ -867,10 +983,16 @@ int extsw6764_init(void)
  		goto out;
  	bcm96764_mark(E66B_MK_EXTSW_SWRESET);
  
@@ -377,7 +395,7 @@
  	ret = sw_setup();
  	if (ret)
  		goto out;
-@@ -881,11 +999,7 @@ int extsw6764_init(void)
+@@ -881,11 +1003,7 @@ int extsw6764_init(void)
  		goto out;
  	bcm96764_mark(E66B_MK_EXTSW_PORTS);
  
@@ -390,7 +408,7 @@
  
  out:
  	mutex_unlock(&extsw_lock);
-@@ -895,6 +1009,28 @@ EXPORT_SYMBOL_GPL(extsw6764_init);
+@@ -895,6 +1013,28 @@ EXPORT_SYMBOL_GPL(extsw6764_init);
  
  /* -------------------------------------------------------------- module -- */
  
@@ -419,7 +437,7 @@
  static int __init extsw6764_module_init(void)
  {
  	int ret;
-@@ -906,12 +1042,21 @@ static int __init extsw6764_module_init(void)
+@@ -906,12 +1046,21 @@ static int __init extsw6764_module_init(void)
  	}
  	bcm96764_mark(E66B_MK_EXTSW_PROBE);
  
@@ -446,7 +464,7 @@
  
  	/* stay loaded either way so the state can be inspected */
  	return 0;
-@@ -919,6 +1064,12 @@ static int __init extsw6764_module_init(void)
+@@ -919,6 +1068,12 @@ static int __init extsw6764_module_init(void)
  
  static void __exit extsw6764_module_exit(void)
  {
