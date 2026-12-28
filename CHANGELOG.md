@@ -8,6 +8,16 @@ Each release gets a `## vVERSION` section. The release workflow copies it into
 the GitHub release and into `manifest.json`. A tag without a section here fails
 the build on purpose.
 
+## Unreleased
+
+- Wi-Fi to a wired computer is much faster. The router has two switches, and the
+  one with the LAN and WAN ports now tells the other to wait instead of dropping
+  what it cannot take. From a MacBook on Wi-Fi to a PC on a gigabit port I had 44
+  Mbit/s before and 290 to 410 now, while the same MacBook uploads to the
+  internet at 145 Mbit/s instead of 8.
+- When a CPU hangs, the router restarts by itself after about a minute. Before,
+  it could stay dead until someone pulled the plug.
+
 ## v25.12.7-1
 
 The first release on OpenWrt 25.12, with Linux 6.12.123. The image is now built
