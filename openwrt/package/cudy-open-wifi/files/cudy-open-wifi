@@ -151,6 +151,13 @@ run() {
 
 	[ -e /etc/config/wireless ] || (umask 077; : > /etc/config/wireless)
 	/usr/libexec/cudy-open-wifi-config "$mac_5g" "$mac_2g" || fail 'no wireless configuration'
+	# openwrt writes this file when a radio appears, without a sync: after a power cut soon
+	# after that it is empty, and netifd finds no radio until it is made again
+	[ -s /etc/board.json ] || {
+		say '/etc/board.json is empty, made again'
+		rm -f /etc/board.json
+		board_detect || fail 'no /etc/board.json'
+	}
 	[ -d /sys/module/cfg80211 ] || modprobe cfg80211 || fail cfg80211
 	load cmac || fail cmac
 	load mac80211 || fail mac80211
@@ -222,6 +229,8 @@ watch() {
 	done
 	touch "$state/up"
 	say 'the access points are up'
+	# /etc/board.json
+	sync
 	spread_irqs
 	deadline "$((HOLD + 120))"
 	end=$(($(uptime_s) + HOLD))
