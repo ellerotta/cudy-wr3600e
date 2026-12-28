@@ -26,6 +26,7 @@
 # OPEN_WIFI (1 adds the open wi-fi driver, off until cudy_wifi_boot.main.driver
 # is "open"; not for a release yet: the driver has run on one router alone),
 # B43_URL (its git repository, an url or a local directory),
+# SING_BOX (a sing-box binary of your own in place of the feed's),
 # APK_SIGNING_KEY_FILE (prime256v1 private key in PEM for OpenWrt's package
 # signing; without it OpenWrt makes a new one per work tree, and its public
 # half in /etc/apk/keys differs between work trees).
@@ -98,8 +99,13 @@ in_container() {
 	else
 		b43=(-e B43_URL="$B43_URL")
 	fi
+	local box=()
+	if [ -n "${SING_BOX:-}" ]; then
+		[ -f "$SING_BOX" ] || die "SING_BOX $SING_BOX does not exist"
+		box=(-v "$(realpath "$SING_BOX"):/run/sing-box:ro,Z" -e SING_BOX=/run/sing-box)
+	fi
 	podman_ run --rm --userns=keep-id --user "$(id -u):$(id -g)" --hostname wr3600e-build \
-		-v "$HERE:/src:ro,Z" -v "$WORK:/work:Z" -w /work "${key[@]}" "${b43[@]}" \
+		-v "$HERE:/src:ro,Z" -v "$WORK:/work:Z" -w /work "${key[@]}" "${b43[@]}" "${box[@]}" \
 		-e HOME=/work/home -e JOBS="$JOBS" -e VER="$VER" -e HZ="${HZ:-1000}" -e OPEN_WIFI="$OPEN_WIFI" -e CUDY_BUILD_CONTAINER=1 \
 		"$IMAGE" bash /src/build.sh "$@"
 }
@@ -147,11 +153,11 @@ fetch() {
 }
 
 prepare() {
-	local b43=
-	[ "$OPEN_WIFI" != 1 ] || b43=$B43_COMMIT
+	local driver=
+	[ "$OPEN_WIFI" != 1 ] || driver=$B43_COMMIT
 	say "stage the R82 target into /work/openwrt"
 	KVER=$KVER KSHA=$KSHA VER=$VER HZ=$HZ OPENWRT_VERSION=${OPENWRT_TAG#v} OPENWRT_COMMIT=$OPENWRT_COMMIT TP_COMMIT=$TP_COMMIT PORT_COMMIT=$PORT_COMMIT \
-		B43_COMMIT="$b43" \
+		B43_COMMIT="$driver" \
 		bash /src/openwrt/stage.sh
 }
 
