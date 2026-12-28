@@ -152,9 +152,9 @@ run() {
 	[ -e /etc/config/wireless ] || (umask 077; : > /etc/config/wireless)
 	/usr/libexec/cudy-open-wifi-config "$mac_5g" "$mac_2g" || fail 'no wireless configuration'
 	# openwrt writes this file when a radio appears, without a sync: after a power cut soon
-	# after that it is empty, and netifd finds no radio until it is made again
-	[ -s /etc/board.json ] || {
-		say '/etc/board.json is empty, made again'
+	# after that it is empty or full of zeros, and netifd finds no radio until it is made again
+	[ -n "$(jsonfilter -i /etc/board.json -e @.model.id 2>/dev/null)" ] || {
+		say '/etc/board.json is damaged, made again'
 		rm -f /etc/board.json
 		board_detect || fail 'no /etc/board.json'
 	}

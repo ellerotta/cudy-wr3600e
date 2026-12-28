@@ -21,6 +21,7 @@ afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
 // $F/config is uci, one "config.section.option=value" a line; $F/knobs/NAME makes
 // something fail; $F/at/SECONDS is a script that runs when that time has come
+const BOARD = '{ "model": { "id": "cudy,wr3600e-v1" } }\n';
 // the commands of the router
 const fake = (name: string, body: string) => writeFileSync(join(BIN, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 {
@@ -37,7 +38,7 @@ esac`);
 	fake("cudy-wifi-stage", `[ ! -e $F/knobs/identity ] || exit 1
 mkdir -p $F/lib/firmware/cudy; echo nvm > $F/lib/firmware/cudy/board.nvm
 echo 02:00:00:00:00:12 02:00:00:00:00:13`);
-	fake("board_detect", 'echo board_detect >> $F/calls; [ ! -e $F/knobs/board ] || exit 1; echo "{}" > $F/etc/board.json');
+	fake("board_detect", 'echo board_detect >> $F/calls; [ ! -e $F/knobs/board ] || exit 1; echo made > $F/etc/board.json');
 	fake("modprobe", 'mkdir -p $F/sys/module/$1');
 	fake("insmod", `m=\${1##*/}; m=\${m%.ko}; shift
 echo "insmod $m $*" >> $F/calls
@@ -54,7 +55,8 @@ done`);
 	fake("wifi", 'echo "wifi $*" >> $F/calls; touch $F/aps');
 	fake("ubus", `if [ -e $F/aps ] && [ ! -e $F/knobs/aps ]; then echo up; else echo down; fi`);
 	// what the script asks of the two status calls, answered from up or down
-	fake("jsonfilter", `read -r state
+	fake("jsonfilter", `[ "$1" != -i ] || { grep -ao cudy, $2; exit; }
+read -r state
 case "$2" in
 @.status) [ $state = up ] && echo ENABLED ;;
 *.up) [ $state = up ] && echo true || echo false ;;
@@ -85,7 +87,7 @@ class Router {
 		s.put("etc/config/cudy_wifi_boot", JSON.stringify(options));
 		s.put("etc/cudy-release", "version=1\n");
 		s.put("overlay/owrt25/.keep", "");
-		s.put("etc/board.json", '{ "model": 1 }\n');
+		s.put("etc/board.json", BOARD);
 		for (const [from, to] of [
 			["cudy-open-wifi/files/cudy-open-wifi", "usr/sbin/cudy-open-wifi"],
 			["cudy-open-wifi/files/cudy-open-wifi.init", "etc/init.d/cudy-open-wifi"],
@@ -171,8 +173,8 @@ describe("who has the radios", () => {
 		expect(load("ax_txbf=1 be_watch=0")).toBe(" ax_txbf=1 be_watch=0");
 		for (const bad of ["ax_txbf=1; reboot", "$(reboot)", "a=* b=/"]) expect(load(bad)).toBe("");
 	});
-	test("the board's file, which a power cut leaves empty, is made again before the radios are there", () => {
-		for (const [left, made] of [["", true], [null, true], ['{ "model": 1 }\n', false]] as const) {
+	test("the board's file, which a power cut leaves empty or full of zeros, is made again before the radios are there", () => {
+		for (const [left, made] of [["", true], ["\0".repeat(900), true], [null, true], [BOARD, false]] as const) {
 			const r = new Router();
 			if (left === null) rmSync(r.s.at("etc/board.json"));
 			else r.s.put("etc/board.json", left);
@@ -180,7 +182,7 @@ describe("who has the radios", () => {
 			const calls = r.s.calls(), at = calls.indexOf("board_detect");
 			expect(at >= 0).toBe(made);
 			expect(at).toBeLessThan(calls.findIndex((c) => c.startsWith("insmod mac80211")));
-			expect(r.s.text("etc/board.json")).toBe(made ? "{}\n" : '{ "model": 1 }\n');
+			expect(r.s.text("etc/board.json")).toBe(made ? "made\n" : BOARD);
 			expect(r.driver()).toBe("open");
 		}
 		const bad = new Router();
