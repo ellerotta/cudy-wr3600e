@@ -72,7 +72,9 @@ for t in $(ls $F/at 2>/dev/null | sort -n); do
 done
 echo "$end.00 0" > $F/proc/uptime`);
 	fake("dmesg", "echo kernel");
-	fake("logread", `echo 'hostapd: Using interface wl0 with hwaddr 02:00:00:00:00:12 and ssid "Another one"'`);
+	fake("logread", `echo 'hostapd: Using interface wl0 with hwaddr 02:00:00:00:00:12 and ssid "Another one"'
+echo 'dnsmasq-dhcp[1]: DHCPACK(br-lan) 192.168.10.5 02:00:00:00:00:13 Marias-phone'
+echo 'dnsmasq-dhcp[1]: not giving name Ivans-laptop to the DHCP lease of 192.168.10.6'`);
 	fake("iw", `printf 'phy#0\\n\\tInterface wl0\\n\\t\\taddr 02:00:00:00:00:12\\n\\t\\tssid My network\\n\\t\\tchannel 36 (5180 MHz)\\n'`);
 	fake("reboot", 'echo reboot >> $F/calls');
 	fake("cudy-open-wifi", `exec ${ASH.join(" ")} $F/usr/sbin/cudy-open-wifi "$@"`);
@@ -331,9 +333,10 @@ test("a report has the driver's state, but no names of networks and no whole add
 	r.s.put("sys/kernel/debug/b67-phy0/phywatch", "temperature 61000\n");
 	r.s.put("sys/kernel/debug/b67-phy0/stas", "slot 0: 1a:2b:3c:4d:5e:6f, AID 1\n");
 	const { out } = r.sh(`${ASH.join(" ")} ${r.s.at("usr/sbin/cudy-open-wifi")} report`);
-	for (const s of ["cudy,wr3600e-v1", "started", "temperature 61000", "slot 0: 1a:2b:3c:xx:xx:xx, AID 1", "== iw", "channel 36"])
+	for (const s of ["cudy,wr3600e-v1", "started", "temperature 61000", "slot 0: 1a:2b:3c:xx:xx:xx, AID 1", "== iw", "channel 36",
+		"DHCPACK(br-lan) 192.168.10.5 02:00:00:xx:xx:xx\n"])
 		expect(out).toContain(s);
-	for (const s of ["4d:5e:6f", "My network", "Another one"]) expect(out).not.toContain(s);
+	for (const s of ["4d:5e:6f", "My network", "Another one", "Marias", "Ivans"]) expect(out).not.toContain(s);
 });
 
 describe("receive steering", () => {

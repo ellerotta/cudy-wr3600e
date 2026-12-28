@@ -257,7 +257,7 @@ watch() {
 	sync
 }
 
-# no names or keys of networks, and of each address the maker's half
+# no names or keys of networks, no names of stations, and of each address the maker's half
 report() {
 	local radio file dev
 	{
@@ -285,7 +285,8 @@ report() {
 		echo '== the last failure'
 		zcat "$logs/open-wifi-fail.log.gz"
 	} 2>&1 | sed -E -e 's/(([0-9a-fA-F]{2}:){3})([0-9a-fA-F]{2}:){2}[0-9a-fA-F]{2}/\1xx:xx:xx/g' \
-		-e 's/(ssid[ =:]+).*/\1.../I'
+		-e 's/(ssid[ =:]+).*/\1.../I' \
+		-e 's/(DHCPACK\([^)]*\) [^ ]+ [^ ]+).*/\1/' -e 's/(not giving name ).*/\1.../'
 }
 
 case "${1:-status}" in
