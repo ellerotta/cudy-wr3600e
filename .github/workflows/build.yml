@@ -1,7 +1,7 @@
 # Checks on every pull request. On a v* tag, or by hand, also build the
 # WR3600E image (OpenWrt 25.12 in the podman container of ./build.sh), sign
 # manifest.json with the OTA key and (tags only) publish a GitHub release.
-# See "Releases" in README.md.
+# See "Releases" in docs/building.md.
 name: build
 
 on:

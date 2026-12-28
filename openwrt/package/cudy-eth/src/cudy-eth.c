@@ -133,7 +133,7 @@ MODULE_PARM_DESC(poll_hold_us, "polling mode: keep NAPI busy-polling this long a
 
 static int flow_control = -1;
 module_param(flow_control, int, 0444);
-MODULE_PARM_DESC(flow_control, "pause bits of the forced SF2 ports: -1 = keep what boot set, 0 = off, 1 = on");
+MODULE_PARM_DESC(flow_control, "pause bits of the forced SF2 ports: -1 = on towards the external switch, elsewhere what boot set, 0 = off, 1 = on");
 
 static int serdes_port = 5;
 module_param(serdes_port, int, 0444);
@@ -372,14 +372,21 @@ static void sp66_sf2_set_port_ctrl(struct sp66 *sp, int port, u32 val)
 	local_irq_restore(flags);
 }
 
+/*
+ * The external switch takes 2.5G and sends 1G to a jack: without pause it drops
+ * what a burst has more than its buffers hold, and TCP from Wi-Fi to the LAN
+ * gets a tenth of what it has with it. extsw6764 sets it at the other end.
+ */
 static u32 sp66_sf2_force(struct sp66 *sp, int port, u32 speed)
 {
 	u32 pause, ov;
 
-	if (flow_control < 0)
-		pause = sp66_sf2_rd(sp, SF2_STS_OVERRIDE(port)) & SF2_OVR_PAUSE;
-	else
+	if (flow_control >= 0)
 		pause = flow_control ? SF2_OVR_PAUSE : 0;
+	else if (port == serdes_port)
+		pause = SF2_OVR_PAUSE;
+	else
+		pause = sp66_sf2_rd(sp, SF2_STS_OVERRIDE(port)) & SF2_OVR_PAUSE;
 	ov = SF2_OVR_EN | speed | SF2_OVR_FDX | SF2_OVR_LINK | pause;
 	sp66_sf2_wr(sp, SF2_STS_OVERRIDE(port), ov);
 	return ov;

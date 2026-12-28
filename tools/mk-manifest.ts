@@ -3,7 +3,7 @@
 /*
  * mk-manifest.ts - write manifest.json for a release directory, the file an
  * updater on the router reads (and verifies with usign) before it downloads
- * anything else. scripts/release.sh calls it; see "Releases" in README.md.
+ * anything else. scripts/release.sh calls it; see "Releases" in docs/building.md.
  *
  *   bun tools/mk-manifest.ts <release dir> --version 25.12.7-1 [--tag v25.12.7-1]
  *       --source-commit <sha> --built <ISO time>
