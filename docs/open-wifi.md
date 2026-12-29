@@ -21,7 +21,8 @@ still a test version, and mine is the only router that it has run on.
   takes only one here.
 - 160 MHz at 5 GHz, on channels 36 to 48, in the countries that allow it there
   without radar detection. Russia does.
-- The rates of Wi-Fi 7. Multi-link is not there.
+- The rates of Wi-Fi 7. Multi-link is not there. Wi-Fi 7 asks for WPA3: on a
+  network with WPA2 alone my phone joins with Wi-Fi 6.
 - The settings on OpenWrt's own page: LuCI, Network, Wireless. A change needs no
   restart of the router.
 
