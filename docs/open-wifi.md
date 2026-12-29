@@ -1,7 +1,8 @@
 # The open Wi-Fi driver
 
 - [What it adds](#what-it-adds), and [what it does not do](#what-it-does-not-do)
-- [Turn it on](#turn-it-on), [go back](#go-back)
+- [Install the image](#install-the-image), [turn it on](#turn-it-on),
+  [go back](#go-back)
 - [If something goes wrong](#if-something-goes-wrong)
 - [Tell me how it went](#tell-me-how-it-went)
 
@@ -37,6 +38,17 @@ again. The network on it stops for that, for less than a tenth of a second at
 
 What it can do in detail, with the speeds that I measured, is in
 [the driver's own page](https://github.com/ellerotta/b43-next/blob/bcm6764-openwrt/docs/bcm6764.md).
+
+## Install the image
+
+As every version, with [INSTALL.md](../INSTALL.md), but with the tar of the test
+version from [Releases](https://github.com/ellerotta/cudy-wr3600e/releases). If you
+come from the factory firmware, clone this branch:
+
+    git clone --branch open-wifi https://github.com/ellerotta/cudy-wr3600e
+
+It starts on trial, and any restart brings the old firmware back until you keep
+it. So keep it before you turn the driver on, that needs a restart.
 
 ## Turn it on
 
