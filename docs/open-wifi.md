@@ -59,9 +59,10 @@ it. So keep it before you turn the driver on, that needs a restart.
 About a minute after the start your networks are back, with the names and
 passwords they had. `cudy-open-wifi status` says `started` two minutes later.
 
-It begins with 80 MHz at most at 5 GHz and with 20 MHz at 2.4 GHz. If you want
-160 MHz, choose it in LuCI: Network, Wireless, "Edit" on the 5 GHz band. Look at
-the country there too. The channels, the widths and the transmit power go by it.
+It begins with Wi-Fi 6, with 80 MHz at most at 5 GHz and with 20 MHz at 2.4 GHz.
+Wi-Fi 7 ("BE") and 160 MHz are in LuCI: Network, Wireless, "Edit" on a band,
+"Operating frequency". Look at the country there too, under "Advanced Settings".
+The channels, the widths and the transmit power go by it.
 
 ## Go back
 

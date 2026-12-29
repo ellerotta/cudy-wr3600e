@@ -1,0 +1,16 @@
+The list of modes takes a radio for one without 802.11be when the first byte
+of its EHT PHY capabilities is 0: 320 MHz, beamforming and a few more are
+there. LuCI then offers 802.11ax at most, also where the access point has
+802.11be in use.
+
+--- a/iwinfo_nl80211.c
++++ b/iwinfo_nl80211.c
+@@ -3516,6 +3516,8 @@
+ 						memcpy(&((uint8_t *)m->eht_phy_cap)[1],
+ 							nla_data(tb[NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY]),
+ 							len);
++						/* The first byte of them can be 0 */
++						((uint8_t *)m->eht_phy_cap)[0] = 1;
+ 					}
+ 				}
+ 			}

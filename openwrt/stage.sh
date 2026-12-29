@@ -89,6 +89,11 @@ sed -i 's/^PKG_RELEASE:=11$/PKG_RELEASE:=12/' "$H/Makefile"
 grep -qx 'PKG_RELEASE:=12' "$H/Makefile" || die "hostapd: PKG_RELEASE:=11 not found"
 cp "$S"/hostapd/*.patch "$H/patches/"
 
+I=$O/package/network/utils/iwinfo
+sed -i 's/^PKG_RELEASE:=1$/PKG_RELEASE:=2/' "$I/Makefile"
+grep -qx 'PKG_RELEASE:=2' "$I/Makefile" || die "iwinfo: PKG_RELEASE:=1 not found"
+cp "$S"/iwinfo/*.patch "$I/patches/"
+
 mkdir -p "$P"
 for d in cudy-ethernet cudy-radio-bus cudy-native-cfg80211 cudy-signed-regdb cudy-wifi-compat cudy-wifi-vendor \
 	cudy-wifi-tools cudy-wifi-settings; do
