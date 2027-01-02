@@ -22,8 +22,8 @@ the build on purpose.
 ## v25.12.7-1
 
 The first release on OpenWrt 25.12, with Linux 6.12.123. The image is now built
-from source. I run it on a WR3600E. The images for the
-WR3600 and WR3600H have never run on those routers.
+from source. I run it on a WR3600E. Since this release the image for the
+WR3600 has started on one router of that model, the one for the WR3600H on none.
 
 Coming from v0.1.1, read "From v0.1.x" in INSTALL.md first. v0.1.1 cannot read
 the new tar, and without `COMMIT=no` it installs without a trial.

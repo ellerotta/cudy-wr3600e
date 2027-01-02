@@ -11,7 +11,8 @@ restart and have the old one back.
 
 - A Cudy WR3600E. In a shell on the router `cat /proc/device-tree/model` says
   `Broadcom BCM96764/R82`. The installers check this. They also accept a WR3600
-  (R77) and a WR3600H (R69), but those images have never run.
+  (R77) and a WR3600H (R69). The image for the WR3600 has started on one router
+  so far, the one for the WR3600H on none.
 - `cudy-wr3600-sysupgrade-25.12.7-1.tar` and `SHA256SUMS` from
   [Releases](https://github.com/ellerotta/cudy-wr3600e/releases). From v0.1.1
   you need `cudy-wr3600-bootfs-r82.itb` and `cudy-wr3600-rootfs.sq` instead of
@@ -102,8 +103,9 @@ so after a restart you are back on v0.1.x as you left it.
 **Do not use `update-from-release.sh` of
 [that port](https://github.com/nomorecoolnicknames/cudy-wr3600-openwrt) for
 this.** It has no trial: it ignores `COMMIT=no` and makes the new firmware
-permanent at once. These images have never run on your board, and if one does
-not start, you need a serial cable.
+permanent at once. The image for the WR3600 has started on one router so far,
+the one for the WR3600H on none. If yours does not start, you need a serial
+cable.
 
 Write down your settings, then go back to the factory firmware, on the router:
 

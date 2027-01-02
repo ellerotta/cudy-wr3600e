@@ -1,18 +1,29 @@
 # What works, what does not, and how fast it is
 
-All of this is from one router, my WR3600E V1.0.
+Unless it says otherwise, all of this is from one router, my WR3600E V1.0.
 
 ## Boards
 
 | board | model in the device tree | state |
 |---|---|---|
 | WR3600E | `Broadcom BCM96764/R82` | runs on one router, mine |
-| WR3600 | `Broadcom BCM96764/R77` | image built, has never run |
+| WR3600 | `Broadcom BCM96764/R77` | has started on one router, see below |
 | WR3600H | `Broadcom BCM96764/R69` | image built, has never run |
 
 The installers take the image of the board they run on and refuse any other
-board. They do not warn you that the WR3600 and WR3600H images are untested.
-If you try one, you are the first.
+board. They do not warn you that the image for the WR3600 has hardly been tested
+and the one for the WR3600H not at all. If you try that one, you are the first.
+
+On 28 December 2026 someone started 25.12.7-1 on a WR3600 and sent me the boot
+log. Both radios and the LAN came up. With iperf3 and 10 streams, between a
+phone on 5 GHz and a wired laptop, it did:
+
+| channel | to the phone | from the phone |
+|---|---|---|
+| 149, 80 MHz | 510 Mbit/s | 307 Mbit/s |
+| 36, 160 MHz | 385 Mbit/s | 341 Mbit/s |
+
+I know nothing yet about its WAN jack, or how it does over days.
 
 ## What works
 
