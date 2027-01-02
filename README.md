@@ -37,9 +37,10 @@ The whole list, with speeds, is in [docs/status.md](docs/status.md).
   with the password `12345678`, and `root` has no password. Anyone in range can
   take over the router until you change both.
 - **If your provider needs a VLAN tag, stay on the factory firmware.**
-- **This runs on one router, mine.** The images for the WR3600 and the WR3600H
-  have never run on those routers. My own came from v0.1.1, so I have not
-  installed this series from the factory firmware yet.
+- **I can only test on one router, my WR3600E.** The image for the WR3600 has
+  started on one router of that model, the one for the WR3600H on none. My own
+  came from v0.1.1, so I have not installed this series from the factory
+  firmware yet.
 - **Every install is a trial.** Any restart brings the old firmware back until
   you press "Keep". If a firmware you kept does not start any more, you need a
   serial cable.
